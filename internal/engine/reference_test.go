@@ -21,3 +21,14 @@ func TestQuotedMessage(t *testing.T) {
 		t.Fatalf("quote: %+v", ref)
 	}
 }
+
+func TestAndroidReference(t *testing.T) {
+	ref := concat(encodeFieldVarint(1, 7600000000000000123), encodeLenDelimS(2, "原文"), encodeFieldVarint(5, 15))
+	msg := concat(encodeLenDelimS(1, "123"), encodeFieldVarint(3, 90), encodeFieldVarint(7, 42), encodeLenDelimS(8, `{"aweType":700,"text":"#jp取"}`), encodeLenDelim(18, ref))
+	c := Client{CkUid: "11"}
+	var got IncomingMessage
+	c.handleIncoming(encodeLenDelim(8, encodeLenDelim(6, encodeLenDelim(500, encodeLenDelim(5, msg)))), func(m IncomingMessage) { got = m })
+	if got.Reference == nil || got.Reference.ID != "7600000000000000123" || got.Reference.Message.Text != "原文" || got.Text != "#jp取" || !bytes.Equal(got.RawPB, msg) {
+		t.Fatalf("%+v", got)
+	}
+}

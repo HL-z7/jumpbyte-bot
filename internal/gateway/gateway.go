@@ -451,7 +451,7 @@ func (g *Gateway) handleHealth(w http.ResponseWriter, r *http.Request) {
 	bots := len(g.subs)
 	g.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"code": 0, "data": map[string]any{
-		"protocol": protocolVersion, "bots": bots, "accounts": g.list()}})
+		"protocol": protocolVersion, "features": []string{"get_user_info", "send_forward", "pb_base64", "reference_info"}, "bots": bots, "accounts": g.list()}})
 }
 
 // handleVideo /video?tkey=&skey= 视频解密代理：tkey 换 CDN 地址 → 下载 CENC MP4 → skey 解密 → 出明文可播 MP4。
@@ -535,22 +535,27 @@ func (g *Gateway) dispatch(name string, in map[string]any) any {
 	switch name {
 	case "get_user_info":
 		sec := getStr(in, "sec_uid")
-		if sec == "" && getStr(in, "uid") == g.acc.UID && g.acc.UID != "" {
+		if getStr(in, "uid") == g.acc.UID && g.acc.UID != "" {
 			p := login.ProbeCookie(g.acc.Cookie, g.acc.DeviceID)
-			if !p.Alive || p.UID != g.acc.UID {
+			if (!p.Alive || p.UID != g.acc.UID) && sec == "" {
 				return errMsg(502, "获取自身资料失败")
 			}
-			if p.Avatar != "" {
+			if p.Alive && p.UID == g.acc.UID && p.Avatar != "" {
 				return okData(map[string]string{"uid": p.UID, "nickname": p.Name, "avatar": p.Avatar, "sec_uid": p.SecUID})
 			}
-			sec = p.SecUID
+			if sec == "" {
+				sec = p.SecUID
+			}
 		}
 		if sec == "" {
 			return errMsg(400, "缺少 sec_uid")
 		}
 		u, ok := webapi.ResolveUsers(g.acc.Cookie, []string{sec}, g.acc.DeviceID)[sec]
+		if !ok || u.Avatar == "" {
+			u, ok = webapi.ProfileAvatar(g.acc.Cookie, sec)
+		}
 		if !ok {
-			return errMsg(404, "未找到用户")
+			return errMsg(404, "未找到用户头像")
 		}
 		return okData(map[string]string{"uid": u.UID, "nickname": u.Nickname, "avatar": u.Avatar, "sec_uid": u.SecUID})
 	case "get_accounts":

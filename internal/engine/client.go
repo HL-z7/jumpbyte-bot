@@ -417,7 +417,7 @@ func (c *Client) collectChat(fields []ProtoField, raw []byte, out *[]chatItem, s
 							tree, pb = fieldsToTree(fields), raw
 						}
 						*out = append(*out, chatItem{
-							reference: c.reference(obj, selfUid),
+							reference: c.messageReference(fields, obj, selfUid),
 							proto:     tree, rawPB: pb,
 							serverMsgID: firstVarint(fields, 3),
 							direction:   p.direction, convID: convID, senderID: senderID,
