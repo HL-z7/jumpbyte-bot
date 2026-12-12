@@ -21,7 +21,11 @@ type ForwardItem struct {
 
 func (c *Client) SendForward(conv string, short uint64, title string, items []ForwardItem) (SendResult, error) {
 	kind, short := c.resolveConvSend(conv, short)
-	body, err := buildForward(c.CkUid, conv, short, kind, title, items, time.Now())
+	sec := ""
+	if cached := c.selfSecUID.Load(); cached != nil {
+		sec = *cached
+	}
+	body, err := buildForward(c.CkUid, sec, conv, short, kind, title, items, time.Now())
 	if err != nil {
 		return SendResult{}, err
 	}
@@ -29,7 +33,7 @@ func (c *Client) SendForward(conv string, short uint64, title string, items []Fo
 }
 
 // 这些是机器人生成的正文，没有已发布的原始消息。ID 只用于卡片内的索引关联。
-func buildForward(self, conv string, short uint64, kind int, title string, items []ForwardItem, now time.Time) (string, error) {
+func buildForward(self, sec, conv string, short uint64, kind int, title string, items []ForwardItem, now time.Time) (string, error) {
 	uid, err := strconv.ParseInt(self, 10, 64)
 	if err != nil || uid <= 0 {
 		return "", fmt.Errorf("无效的机器人 UID")
@@ -71,16 +75,16 @@ func buildForward(self, conv string, short uint64, kind int, title string, items
 			}
 			preview = append(preview, object{"msgid": id, "nick_name": name, "text": text})
 		}
-		index = append(index, object{"msg_id": id, "msg_type": typ, "awe_type": awe, "uid": uid, "sec_uid": "", "create_time": stamp, "show_flag": true})
+		index = append(index, object{"msg_id": id, "msg_type": typ, "awe_type": awe, "uid": uid, "sec_uid": sec, "ref_msg_invisible": 0, "create_time": stamp, "show_flag": true})
 		inline = append(inline, object{
-			"server_message_id": id, "sender": uid, "sec_sender": "", "message_type": typ, "create_time": stamp,
+			"server_message_id": id, "sender": uid, "sec_sender": sec, "message_type": typ, "create_time": stamp,
 			"conversation_id": conv, "conversation_short_id": short, "conversation_type": kind,
 			"index_in_conversation_v2": i + 1, "content": content, "ext": object{}, "status": 0, "version": 0,
 		})
 	}
 	body := jsonNoEscape(object{
 		"aweType": 13600, "title": title, "origin_conv_id": short,
-		"is_new_mr_share": true, "new_mr_share_version": 1,
+		"is_new_mr_share": 1, "new_mr_share_version": 1,
 		"list_content": preview, "msg_ids": index, "inline_content": inline,
 	})
 	if len(body) > 60*1024 {

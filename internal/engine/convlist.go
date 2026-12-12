@@ -51,7 +51,17 @@ func (c *Client) ListConversations(count int) ([]Conversation, error) {
 	if status, ok := searchPath(decodeTop(rb), []int{3}); ok && status != 0 {
 		return nil, fmt.Errorf("拉会话列表失败 status=%d: %s", status, snippet(rb))
 	}
-	return parseConvListResp(rb), nil
+	conversations := parseConvListResp(rb)
+	for _, conv := range conversations {
+		for _, m := range conv.Members {
+			if m.UID == c.CkUid && m.SecUID != "" {
+				sec := m.SecUID
+				c.selfSecUID.Store(&sec)
+				return conversations, nil
+			}
+		}
+	}
+	return conversations, nil
 }
 
 // parseConvListResp 解会话列表响应：f6 → f2006 → 重复的 f1 每个是一条会话。

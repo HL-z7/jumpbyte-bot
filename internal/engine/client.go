@@ -117,6 +117,7 @@ type Client struct {
 	SendChannel string       // 发送通道："ws" 走安卓 frontier WS，其余(默认)走 HTTP imapi
 	OnRaw       func([]byte) // 可选：每收到一帧原始 payload 就回调（调试用）
 	seq         int64
+	selfSecUID  atomic.Pointer[string]
 	shortIDs    sync.Map // convID(string) -> conv_short_id(uint64)，从收到的消息里学，发送时回填
 }
 

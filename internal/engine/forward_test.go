@@ -13,7 +13,7 @@ func TestForwardInline(t *testing.T) {
 		items[i] = ForwardItem{Name: "演示", Text: "你好"}
 	}
 	items[9] = ForwardItem{Image: &ImageAsset{Oid: "a", Skey: "b"}}
-	body, err := buildForward("7100000000000000123", "123", 123, 2, "记录", items, time.Now())
+	body, err := buildForward("7100000000000000123", "MS4test", "123", 123, 2, "记录", items, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,6 +21,9 @@ func TestForwardInline(t *testing.T) {
 	packet, _ := client.buildIMAPIBody("123", 123, body, convTypeGroup, msgTypeForward)
 	if typ, ok := searchPath(decodeTop(packet), []int{8, 100, 6}); !ok || typ != 136 || wsAdaptContent(body, msgTypeForward) != body {
 		t.Fatal("forward envelope")
+	}
+	if !strings.Contains(body, `"sec_sender":"MS4test"`) || !strings.Contains(body, `"sec_uid":"MS4test"`) || !strings.Contains(body, `"is_new_mr_share":1`) {
+		t.Fatal("missing sender or version flag")
 	}
 	var card struct {
 		Awe   int `json:"aweType"`
@@ -47,7 +50,7 @@ func TestForwardInline(t *testing.T) {
 	if !strings.Contains(card.Inline[9].Content, "2702") {
 		t.Fatal(card.Inline[9])
 	}
-	if _, err := buildForward("1", "123", 123, 2, "", []ForwardItem{{Text: strings.Repeat("a", 62000)}}, time.Now()); err != ErrForwardSize {
+	if _, err := buildForward("1", "", "123", 123, 2, "", []ForwardItem{{Text: strings.Repeat("a", 62000)}}, time.Now()); err != ErrForwardSize {
 		t.Fatal(err)
 	}
 }
