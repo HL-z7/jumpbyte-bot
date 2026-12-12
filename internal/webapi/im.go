@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -68,9 +67,9 @@ func FetchUserInfo(cookie string, secUids []string, deviceID string) map[string]
 	data, _ := io.ReadAll(res.Body)
 	var j struct {
 		Data []struct {
-			UID         any    `json:"uid"`
-			SecUID      string `json:"sec_uid"`
-			Nickname    string `json:"nickname"`
+			UID         json.RawMessage `json:"uid"`
+			SecUID      string          `json:"sec_uid"`
+			Nickname    string          `json:"nickname"`
 			AvatarThumb struct {
 				URLList []string `json:"url_list"`
 			} `json:"avatar_thumb"`
@@ -87,19 +86,13 @@ func FetchUserInfo(cookie string, secUids []string, deviceID string) map[string]
 		if len(d.AvatarThumb.URLList) > 0 {
 			avatar = d.AvatarThumb.URLList[0]
 		}
-		out[d.SecUID] = User{UID: uidStr(d.UID), SecUID: d.SecUID, Nickname: d.Nickname, Avatar: avatar}
+		uid := strings.Trim(string(d.UID), "\"")
+		if uid == "null" {
+			uid = ""
+		}
+		out[d.SecUID] = User{UID: uid, SecUID: d.SecUID, Nickname: d.Nickname, Avatar: avatar}
 	}
 	return out
-}
-
-func uidStr(v any) string {
-	switch x := v.(type) {
-	case string:
-		return x
-	case float64:
-		return strconv.FormatInt(int64(x), 10)
-	}
-	return ""
 }
 
 // ResolveUsers 带 sqlite 缓存：先查缓存，缺的才请求并写回。

@@ -57,7 +57,7 @@ func TestBuildAndCollectRoundTrip(t *testing.T) {
 		t.Fatalf("外层 field1(cmd) 期望 100，得 %d ok=%v", v, ok)
 	}
 	var items []chatItem
-	c.collectChat(top, &items, "", "", "", "")
+	c.collectChat(top, payload, &items, "", "", "", "")
 	found := false
 	for _, it := range items {
 		if it.text == "你好&<world>" && it.aweType == 700 {

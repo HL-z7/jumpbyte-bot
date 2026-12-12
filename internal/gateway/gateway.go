@@ -26,7 +26,9 @@ import (
 
 	"gobot/internal/config"
 	"gobot/internal/engine"
+	"gobot/internal/login"
 	"gobot/internal/media"
+	"gobot/internal/webapi"
 )
 
 const protocolVersion = 1
@@ -107,6 +109,7 @@ func (c *wsClient) close() {
 
 // Sender 发送能力（*engine.Client 实现；便于测试替身）。
 type Sender interface {
+	SendForward(string, uint64, string, []engine.ForwardItem) (engine.SendResult, error)
 	SendTextEx(convID string, shortID uint64, text string) (engine.SendResult, error)
 	SendImageResult(convID string, shortID uint64, img engine.ImageAsset) (engine.SendResult, error)
 	SendEmojiResult(convID string, shortID uint64, e engine.EmojiSpec) (engine.SendResult, error)
@@ -231,23 +234,38 @@ func (g *Gateway) list() []accountStatus {
 
 // EmitMessage 推一条消息。别人发来的→message；自己发的→message_self（仅 emit_self 开启时）。
 func (g *Gateway) EmitMessage(m engine.IncomingMessage) {
+	kind := "message"
 	if m.Direction == "sent" {
 		if !g.cfg.EmitSelf {
 			return
 		}
-		g.broadcast(map[string]any{
-			"type": "message_self", "id": randID(), "time": time.Now().Unix(),
-			"account": g.acc.ID, "self_uid": g.acc.UID,
-			"conv_id": m.ConvID, "is_group": m.IsGroup, "text": m.Text,
-		})
-		return
+		kind = "message_self"
 	}
 	ev := map[string]any{
-		"type": "message", "id": randID(), "time": time.Now().Unix(),
+		"type": kind, "id": randID(), "time": time.Now().Unix(),
 		"account": g.acc.ID, "self_uid": g.acc.UID,
 		"conv_id": m.ConvID, "is_group": m.IsGroup,
 		"sender_id": m.SenderID, "sender_sec_uid": m.SenderMs4, "text": m.Text,
 	}
+	if m.ServerMsgID != 0 {
+		ev["server_msg_id"] = strconv.FormatUint(m.ServerMsgID, 10)
+	}
+	if len(m.RawPB) > 0 && len(m.RawPB) <= 65536 {
+		ev["proto"] = m.Proto
+		ev["pb_base64"] = m.RawPB
+	}
+	if r := m.Reference; r != nil {
+		ref := map[string]any{"user_id": r.UID, "sec_uid": r.SecUID, "nickname": r.Nickname, "message_id": r.ID}
+		addContent(ref, r.Message)
+		ev["reference"] = ref
+	}
+	addContent(ev, m)
+	g.broadcast(ev)
+}
+
+func addContent(ev map[string]any, m engine.IncomingMessage) {
+	ev["text"] = m.Text
+	ev["awe_type"] = m.AweType
 	if m.Image != nil {
 		ev["image"] = imageEvent(m.Image)
 	}
@@ -257,7 +275,6 @@ func (g *Gateway) EmitMessage(m engine.IncomingMessage) {
 	if m.Emoji != nil {
 		ev["emoji"] = emojiEvent(m.Emoji)
 	}
-	g.broadcast(ev)
 }
 
 // emojiEvent 表情事件对象：展示名 + 明文图地址（可直接展示，无需解密）。
@@ -495,7 +512,7 @@ func knownAction(name string) bool {
 	switch name {
 	case "get_accounts", "send_text", "send_card", "send_action_card",
 		"send_emoji", "send_image", "send_reply", "send_video", "upload_image", "recall",
-		"get_video_url", "get_conversations":
+		"get_video_url", "get_conversations", "get_user_info", "send_forward":
 		return true
 	}
 	return false
@@ -516,8 +533,30 @@ func decodeB64(s string) ([]byte, error) {
 
 func (g *Gateway) dispatch(name string, in map[string]any) any {
 	switch name {
+	case "get_user_info":
+		sec := getStr(in, "sec_uid")
+		if sec == "" && getStr(in, "uid") == g.acc.UID && g.acc.UID != "" {
+			p := login.ProbeCookie(g.acc.Cookie, g.acc.DeviceID)
+			if !p.Alive || p.UID != g.acc.UID {
+				return errMsg(502, "获取自身资料失败")
+			}
+			if p.Avatar != "" {
+				return okData(map[string]string{"uid": p.UID, "nickname": p.Name, "avatar": p.Avatar, "sec_uid": p.SecUID})
+			}
+			sec = p.SecUID
+		}
+		if sec == "" {
+			return errMsg(400, "缺少 sec_uid")
+		}
+		u, ok := webapi.ResolveUsers(g.acc.Cookie, []string{sec}, g.acc.DeviceID)[sec]
+		if !ok {
+			return errMsg(404, "未找到用户")
+		}
+		return okData(map[string]string{"uid": u.UID, "nickname": u.Nickname, "avatar": u.Avatar, "sec_uid": u.SecUID})
 	case "get_accounts":
 		return okData(g.list())
+	case "send_forward":
+		return g.actionSendForward(in)
 	case "send_text":
 		return g.actionSendText(in)
 	case "send_image":

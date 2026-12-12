@@ -4,6 +4,7 @@ package engine
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -131,7 +132,7 @@ func decodeProtobuf(data []byte, depth int) []ProtoField {
 			}
 			pos = np
 			length := int(lengthBig)
-			if length < 0 || pos+length > n {
+			if length < 0 || length > n-pos {
 				return fields
 			}
 			raw := data[pos : pos+length]
@@ -157,7 +158,7 @@ func decodeProtobuf(data []byte, depth int) []ProtoField {
 					nested = decodeProtobuf(raw, depth+1)
 				}
 				if len(nested) > 0 {
-					fields = append(fields, ProtoField{Field: fieldNum, Type: "message", VMsg: nested})
+					fields = append(fields, ProtoField{Field: fieldNum, Type: "message", VMsg: nested, VBytes: raw})
 				} else if textOk {
 					fields = append(fields, ProtoField{Field: fieldNum, Type: "string", VStr: text})
 				} else {
@@ -260,6 +261,8 @@ func looksHexToken(s string) bool {
 // toInt 宽松取整（对应 helpers.toInt）。
 func toInt(v any) int {
 	switch x := v.(type) {
+	case json.Number:
+		return toInt(x.String())
 	case float64:
 		return int(x)
 	case int:
@@ -282,6 +285,8 @@ func toInt(v any) int {
 // toStr 宽松取串（对应 helpers.toStr）。
 func toStr(v any) string {
 	switch x := v.(type) {
+	case json.Number:
+		return x.String()
 	case nil:
 		return ""
 	case string:

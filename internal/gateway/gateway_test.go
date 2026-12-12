@@ -18,6 +18,8 @@ import (
 )
 
 type fakeSender struct {
+	forwards           int
+	items              []engine.ForwardItem
 	lastConv, lastText string
 	lastShort          uint64
 	lastImg            engine.ImageAsset
@@ -213,10 +215,16 @@ func TestWebSocketHelloPongAndEvent(t *testing.T) {
 		t.Fatalf("应回 pong: %v %v", pong, err)
 	}
 	// 3) 服务端下推 message
-	g.EmitMessage(engine.IncomingMessage{ConvID: "0:1:1:2", SenderID: "2", SenderMs4: "MS4x", Text: "yo"})
+	g.EmitMessage(engine.IncomingMessage{ConvID: "0:1:1:2", SenderID: "2", SenderMs4: "MS4x", Text: "yo",
+		ServerMsgID: 9999999999999999999, RawPB: []byte{8, 1}, Proto: engine.DecodeToTree([]byte{8, 1}),
+		Reference: &engine.Reference{UID: "1", Message: engine.IncomingMessage{Text: "orig"}}})
 	var ev map[string]any
 	if err := c.ReadJSON(&ev); err != nil {
 		t.Fatal(err)
+	}
+	ref, _ := ev["reference"].(map[string]any)
+	if ev["server_msg_id"] != "9999999999999999999" || ev["pb_base64"] != "CAE=" || ev["proto"] == nil || ref["text"] != "orig" {
+		t.Fatalf("missing quote/PB: %v", ev)
 	}
 	if ev["type"] != "message" || ev["conv_id"] != "0:1:1:2" || ev["text"] != "yo" || ev["sender_id"] != "2" {
 		t.Fatalf("message 事件不对: %v", ev)

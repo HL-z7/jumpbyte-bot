@@ -6,6 +6,8 @@ type ProbeResult struct {
 	Expired bool // 明确会话过期（可据此唤起登录）；网络错误不算
 	UID     string
 	Name    string
+	Avatar  string
+	SecUID  string
 	Reason  string
 }
 
@@ -17,13 +19,16 @@ func ProbeCookie(cookie, deviceID string) ProbeResult {
 		return ProbeResult{Reason: "网络错误：" + err.Error()}
 	}
 	d := jmap(r["data"])
-	uid := jnumStr(d["user_id"])
+	uid := jstr(d["user_id_str"])
+	if uid == "" {
+		uid = jnumStr(d["user_id"])
+	}
 	if uid != "" && uid != "0" && jint(d["error_code"]) == 0 {
 		name := jstr(d["screen_name"])
 		if name == "" {
 			name = jstr(d["name"])
 		}
-		return ProbeResult{Alive: true, UID: uid, Name: name, Reason: "ok"}
+		return ProbeResult{Alive: true, UID: uid, Name: name, Avatar: jstr(d["avatar_url"]), SecUID: jstr(d["sec_uid"]), Reason: "ok"}
 	}
 	reason := jstr(d["description"])
 	if reason == "" {

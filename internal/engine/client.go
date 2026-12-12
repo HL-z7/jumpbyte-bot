@@ -91,16 +91,20 @@ type ImEmoji struct {
 
 // IncomingMessage 投递给上层的一条收到的消息。
 type IncomingMessage struct {
-	ConvID    string
-	IsGroup   bool // 群聊(conv_id 为纯数字)则 true；私信(0:1:小:大)为 false
-	SenderID  string
-	SenderMs4 string
-	Text      string
-	AweType   int
-	Image     *ImImage
-	Video     *ImVideo
-	Emoji     *ImEmoji
-	Direction string // 目前只投递 recv
+	ServerMsgID uint64
+	Reference   *Reference
+	Proto       []map[string]any
+	RawPB       []byte
+	ConvID      string
+	IsGroup     bool // 群聊(conv_id 为纯数字)则 true；私信(0:1:小:大)为 false
+	SenderID    string
+	SenderMs4   string
+	Text        string
+	AweType     int
+	Image       *ImImage
+	Video       *ImVideo
+	Emoji       *ImEmoji
+	Direction   string // recv / sent
 }
 
 // Client frontier-aweme IM 客户端（单账号）。
@@ -303,6 +307,7 @@ func (c *Client) handleIncoming(raw []byte, onMessage func(IncomingMessage)) {
 			}
 		}
 		onMessage(IncomingMessage{
+			ServerMsgID: it.serverMsgID, Reference: it.reference, Proto: it.proto, RawPB: it.rawPB,
 			ConvID: convID, IsGroup: isGroupConv(convID), SenderID: it.senderID, SenderMs4: it.senderMs4,
 			Text: it.text, AweType: it.aweType, Image: it.image, Video: it.video, Emoji: it.emoji, Direction: it.direction,
 		})
@@ -334,6 +339,9 @@ func convLess(p, q string) bool {
 // -- 聊天条目提取（collectChat / parseChatJsonItem）-------------------------
 
 type chatItem struct {
+	reference   *Reference
+	proto       []map[string]any
+	rawPB       []byte
 	direction   string
 	convID      string
 	shortID     uint64
@@ -358,14 +366,15 @@ type parsedItem struct {
 
 func (c *Client) extractChatItems(payload []byte, selfUid string) []chatItem {
 	var out []chatItem
-	c.collectChat(decodeTop(payload), &out, "", "", "", selfUid)
+	c.collectChat(decodeTop(payload), payload, &out, "", "", "", selfUid)
 	if len(out) == 0 {
 		c.collectChatFromRawJson(payload, &out, selfUid)
 	}
 	return out
 }
 
-func (c *Client) collectChat(fields []ProtoField, out *[]chatItem, senderID, convID, senderMs4, selfUid string) {
+func (c *Client) collectChat(fields []ProtoField, raw []byte, out *[]chatItem, senderID, convID, senderMs4, selfUid string) {
+	start := len(*out)
 	// pass 1：拿发送者 / 会话 / sec_uid 上下文
 	for _, f := range fields {
 		if f.Field == 7 && f.Type == "varint" {
@@ -398,10 +407,20 @@ func (c *Client) collectChat(fields []ProtoField, out *[]chatItem, senderID, con
 			}
 			if shouldTry {
 				var obj map[string]any
-				if json.Unmarshal([]byte(val), &obj) == nil && obj != nil {
+				decoder := json.NewDecoder(strings.NewReader(val))
+				decoder.UseNumber()
+				if decoder.Decode(&obj) == nil && obj != nil {
 					if p, ok := c.parseChatJsonItem(obj, senderID, selfUid); ok {
+						var tree []map[string]any
+						var pb []byte
+						if len(raw) <= 64*1024 && senderID != "" && convID != "" {
+							tree, pb = fieldsToTree(fields), raw
+						}
 						*out = append(*out, chatItem{
-							direction: p.direction, convID: convID, senderID: senderID,
+							reference: c.reference(obj, selfUid),
+							proto:     tree, rawPB: pb,
+							serverMsgID: firstVarint(fields, 3),
+							direction:   p.direction, convID: convID, senderID: senderID,
 							senderMs4: senderMs4, text: p.text, aweType: p.aweType,
 							image: p.image, video: p.video, emoji: p.emoji,
 						})
@@ -410,7 +429,7 @@ func (c *Client) collectChat(fields []ProtoField, out *[]chatItem, senderID, con
 			}
 		}
 		if f.Type == "message" {
-			c.collectChat(f.VMsg, out, senderID, convID, senderMs4, selfUid)
+			c.collectChat(f.VMsg, f.VBytes, out, senderID, convID, senderMs4, selfUid)
 		}
 	}
 
@@ -422,11 +441,11 @@ func (c *Client) collectChat(fields []ProtoField, out *[]chatItem, senderID, con
 		}
 	}
 	serverMsgID, _ := searchPath(fields, []int{8, 6, 500, 5, 3})
-	for i := range *out {
+	for i := start; i < len(*out); i++ {
 		if shortID != 0 && (*out)[i].shortID == 0 {
 			(*out)[i].shortID = shortID
 		}
-		if serverMsgID != 0 && (*out)[i].serverMsgID == 0 {
+		if len(*out)-start == 1 && serverMsgID != 0 && (*out)[i].serverMsgID == 0 {
 			(*out)[i].serverMsgID = serverMsgID
 		}
 	}
@@ -446,7 +465,9 @@ func (c *Client) collectChatFromRawJson(payload []byte, out *[]chatItem, selfUid
 			continue
 		}
 		var obj map[string]any
-		if json.Unmarshal([]byte(chunk), &obj) != nil || obj == nil {
+		decoder := json.NewDecoder(strings.NewReader(chunk))
+		decoder.UseNumber()
+		if decoder.Decode(&obj) != nil || obj == nil {
 			continue
 		}
 		p, ok := c.parseChatJsonItem(obj, "", selfUid)
@@ -459,7 +480,7 @@ func (c *Client) collectChatFromRawJson(payload []byte, out *[]chatItem, selfUid
 		}
 		seen[key] = true
 		*out = append(*out, chatItem{
-			direction: p.direction, convID: convID, text: p.text, aweType: p.aweType,
+			reference: c.reference(obj, selfUid), direction: p.direction, convID: convID, text: p.text, aweType: p.aweType,
 			image: p.image, video: p.video, emoji: p.emoji,
 		})
 	}
@@ -521,6 +542,11 @@ func (c *Client) parseChatJsonItem(obj map[string]any, senderID, selfUid string)
 
 	// 文本：text > 展示文案 > 表情名/占位
 	text, _ := obj["text"].(string)
+	if _, reply := obj["refmsg_content"]; reply {
+		if body, ok := obj["content"].(string); ok && body != "" {
+			text = body
+		}
+	}
 	if text == "" {
 		text = c.parseMessageDisplay(obj)
 	}
@@ -639,6 +665,10 @@ func (c *Client) SendTextEx(conversationID string, shortID uint64, text string) 
 
 // SendImageResult 发图片（先 UploadImage 拿 ImageAsset）。走同一个 imapi 发送通道，只是 content 不同。
 func (c *Client) SendImageResult(conversationID string, shortID uint64, img ImageAsset) (SendResult, error) {
+	return c.dispatchSend(conversationID, shortID, imageContent(img), msgTypeImage)
+}
+
+func imageContent(img ImageAsset) string {
 	var content imapiImageContent
 	content.ResourceURL.Oid = img.Oid
 	content.ResourceURL.Skey = img.Skey
@@ -650,7 +680,7 @@ func (c *Client) SendImageResult(conversationID string, shortID uint64, img Imag
 	content.Md5 = img.Md5
 	content.FromGallery = 1
 	content.AweType = 2702
-	return c.dispatchSend(conversationID, shortID, jsonNoEscape(content), msgTypeImage)
+	return jsonNoEscape(content)
 }
 
 // SendText 发一条文本。
@@ -718,4 +748,28 @@ func strList(v any) []string {
 		}
 	}
 	return out
+}
+
+// Reference only contains the quoted content, never the outer command.
+type Reference struct {
+	UID, SecUID, Nickname, ID string
+	Message                   IncomingMessage
+}
+
+func (c *Client) reference(obj map[string]any, self string) *Reference {
+	value, ok := obj["refmsg_content"]
+	if !ok {
+		return nil
+	}
+	ref := &Reference{UID: toStr(obj["refmsg_uid"]), SecUID: toStr(obj["refmsg_sec_uid"]), Nickname: toStr(obj["nickname"]), ID: toStr(obj["refmsg_id"])}
+	body, _ := value.(map[string]any)
+	if s, ok := value.(string); ok {
+		if json.Unmarshal([]byte(s), &body) != nil {
+			ref.Message.Text = s
+			return ref
+		}
+	}
+	p, _ := c.parseChatJsonItem(body, ref.UID, self)
+	ref.Message = IncomingMessage{Text: p.text, Image: p.image, Video: p.video, Emoji: p.emoji, AweType: p.aweType}
+	return ref
 }

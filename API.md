@@ -2,6 +2,24 @@
 
 协议版本 **1**。
 
+## 原生合并转发（实验性）
+
+`POST /api/send_forward` 使用与 `send_text` 相同的鉴权与会话参数，返回一次发送的回执。
+
+```json
+{"conv_id":"123","title":"聊天记录","items":[{"nickname":"助手","text":"第一条"},{"text":"第二条"}]}
+```
+
+每项提供 `text` 或 `image`（已上传的 ImageAsset），可选 `nickname`。内嵌正文以登录账号为发送者，卡片内部使用本地生成的关联 ID，不可用于撤回单条记录。网关在提交前检查数量和大小，超过 200 条或 60 KiB 返回业务码 413。未知动作返回 404。超时不代表发送失败。
+
+实现参考 [合并转发记录格式](https://github.com/TeamBreakerr/douyin-chat-export/blob/main/docs/merged-forward-records.md) 和 [ShareMergeContent](https://github.com/cxxsheng/TiktokSource/blob/main/com/ss/android/ugc/aweme/im/sdk/chat/model/ShareMergeContent.java)。外层消息类型 136 由 aweType 13600 推定，真实投递和客户端兼容性仍待验证。
+
+## 用户资料和消息扩展
+
+`POST /api/get_user_info` 沿用动作鉴权。其他用户传 `{"sec_uid":"MS4…"}`，自身可传 `{"uid":"当前登录 UID"}`。成功时 data 包含 uid、sec_uid、nickname 和 avatar，ID 均为字符串。
+
+`message` 和 `message_self` 可携带 `server_msg_id`、`awe_type`、`reference`、`proto` 和 `pb_base64`。reference 含 user_id、sec_uid、nickname、message_id 及 text/image/video/emoji，原消息 ID 可能为空。proto 是当前消息体的字段树，pb_base64 是对应的原始字节。超过 64 KiB 或只有 JSON 片段时省略 PB。
+
 - **收事件** —— WebSocket `ws://HOST:PORT/ws?access_token=令牌`，连上先一帧 `hello`，之后单向下推事件
 - **原始帧** —— WebSocket `ws://HOST:PORT/oriws?access_token=令牌`，下推每一帧原始 protobuf（调试 / 逆向）
 - **发消息 / 动作** —— HTTP `POST http://HOST:PORT/api/{动作}`

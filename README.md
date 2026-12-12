@@ -1,6 +1,12 @@
 # jumpbyte-bot
 
+配套的 [JiuLi / Yunzai 抖音适配器](https://github.com/HL-z7/jumpbyte-plugin) 可自动部署本网关。已有部署请检查网关源码目录的 Git 远端，更新源码后重新编译并重启。
+
 ## 功能
+
+- 用户资料：通过 `get_user_info` 获取自身或指定用户的昵称和头像
+- 消息解析：引用快照、服务端消息 ID、单条消息的 PB 字段树及原始字节
+- 合并转发（实验性）：`send_forward` 一次提交多条记录，客户端展开效果待实机验证，详见 [API.md](API.md)
 
 - 登录：扫码（含短信二次验证）或手机号+短信验证码；cookie 失效自动重新登录
 - 私信 + 群聊：同一套收发，群聊事件带 `is_group`、群号即 `conv_id`
