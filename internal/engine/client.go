@@ -91,6 +91,7 @@ type ImEmoji struct {
 
 // IncomingMessage 投递给上层的一条收到的消息。
 type IncomingMessage struct {
+	ForwardJSON string
 	ServerMsgID uint64
 	Reference   *Reference
 	Proto       []map[string]any
@@ -307,7 +308,7 @@ func (c *Client) handleIncoming(raw []byte, onMessage func(IncomingMessage)) {
 			}
 		}
 		onMessage(IncomingMessage{
-			ServerMsgID: it.serverMsgID, Reference: it.reference, Proto: it.proto, RawPB: it.rawPB,
+			ForwardJSON: it.forwardJSON, ServerMsgID: it.serverMsgID, Reference: it.reference, Proto: it.proto, RawPB: it.rawPB,
 			ConvID: convID, IsGroup: isGroupConv(convID), SenderID: it.senderID, SenderMs4: it.senderMs4,
 			Text: it.text, AweType: it.aweType, Image: it.image, Video: it.video, Emoji: it.emoji, Direction: it.direction,
 		})
@@ -339,6 +340,7 @@ func convLess(p, q string) bool {
 // -- 聊天条目提取（collectChat / parseChatJsonItem）-------------------------
 
 type chatItem struct {
+	forwardJSON string
 	reference   *Reference
 	proto       []map[string]any
 	rawPB       []byte
@@ -366,7 +368,17 @@ type parsedItem struct {
 
 func (c *Client) extractChatItems(payload []byte, selfUid string) []chatItem {
 	var out []chatItem
-	c.collectChat(decodeTop(payload), payload, &out, "", "", "", selfUid)
+	top := decodeTop(payload)
+	// cmd 500 repeats the reference at f15. Only f5 is a new MessageBody.
+	if box := firstMsg(firstMsg(firstMsg(top, 8), 6), 500); box != nil && firstMsg(box, 5) != nil {
+		for _, body := range box {
+			if body.Field == 5 && body.Type == "message" {
+				c.collectChat(body.VMsg, body.VBytes, &out, "", "", "", selfUid)
+			}
+		}
+		return out
+	}
+	c.collectChat(top, payload, &out, "", "", "", selfUid)
 	if len(out) == 0 {
 		c.collectChatFromRawJson(payload, &out, selfUid)
 	}
@@ -396,8 +408,12 @@ func (c *Client) collectChat(fields []ProtoField, raw []byte, out *[]chatItem, s
 		}
 	}
 
+	isBody := firstStr(fields, 8) != "" && senderID != "" && convID != ""
 	// pass 2：抠 JSON 条目
 	for _, f := range fields {
+		if isBody && f.Field != 8 {
+			continue
+		}
 		if f.Type == "string" {
 			fid := f.Field
 			val := f.VStr
@@ -417,8 +433,8 @@ func (c *Client) collectChat(fields []ProtoField, raw []byte, out *[]chatItem, s
 							tree, pb = fieldsToTree(fields), raw
 						}
 						*out = append(*out, chatItem{
-							reference: c.messageReference(fields, obj, selfUid),
-							proto:     tree, rawPB: pb,
+							shortID: firstVarint(fields, 5), forwardJSON: forwardBody(obj), reference: c.messageReference(fields, obj, selfUid),
+							proto: tree, rawPB: pb,
 							serverMsgID: firstVarint(fields, 3),
 							direction:   p.direction, convID: convID, senderID: senderID,
 							senderMs4: senderMs4, text: p.text, aweType: p.aweType,
@@ -764,12 +780,14 @@ func (c *Client) reference(obj map[string]any, self string) *Reference {
 	ref := &Reference{UID: toStr(obj["refmsg_uid"]), SecUID: toStr(obj["refmsg_sec_uid"]), Nickname: toStr(obj["nickname"]), ID: toStr(obj["refmsg_id"])}
 	body, _ := value.(map[string]any)
 	if s, ok := value.(string); ok {
-		if json.Unmarshal([]byte(s), &body) != nil {
+		decoder := json.NewDecoder(strings.NewReader(s))
+		decoder.UseNumber()
+		if decoder.Decode(&body) != nil {
 			ref.Message.Text = s
 			return ref
 		}
 	}
 	p, _ := c.parseChatJsonItem(body, ref.UID, self)
-	ref.Message = IncomingMessage{Text: p.text, Image: p.image, Video: p.video, Emoji: p.emoji, AweType: p.aweType}
+	ref.Message = IncomingMessage{ForwardJSON: forwardBody(body), Text: p.text, Image: p.image, Video: p.video, Emoji: p.emoji, AweType: p.aweType}
 	return ref
 }

@@ -32,3 +32,28 @@ func TestAndroidReference(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestAndroidSnapshotIsNotAnEvent(t *testing.T) {
+	for _, body := range []string{
+		`{"aweType":507,"display_name":"续火花","url":{"url_list":["https://example.com/fire.gif"]}}`,
+		`{"aweType":13600,"title":"聊天记录","msg_ids":[{"msg_id":7600000000000000123}],"inline_content":[]}`,
+	} {
+		hint := jsonNoEscape(map[string]any{"content": "#jp取", "refmsg_uid": "42", "refmsg_content": body})
+		ref := concat(encodeFieldVarint(1, 7600000000000000123), encodeLenDelimS(2, hint))
+		msg := concat(encodeLenDelimS(1, "123"), encodeFieldVarint(3, 90), encodeFieldVarint(5, 123), encodeFieldVarint(7, 42), encodeLenDelimS(8, `{"aweType":703,"text":"#jp取"}`), encodeLenDelim(18, ref))
+		box := concat(encodeLenDelim(5, msg), encodeLenDelim(15, ref))
+		client := Client{CkUid: "11"}
+		items := client.extractChatItems(encodeLenDelim(8, encodeLenDelim(6, encodeLenDelim(500, box))), "11")
+		if len(items) != 1 || items[0].text != "#jp取" || items[0].shortID != 123 || items[0].reference == nil {
+			t.Fatal(items)
+		}
+		quoted := items[0].reference.Message
+		if quoted.AweType == 507 {
+			if quoted.Emoji == nil || quoted.Emoji.URL != "https://example.com/fire.gif" || quoted.Emoji.DisplayName != "续火花" {
+				t.Fatal(quoted)
+			}
+		} else if !bytes.Contains([]byte(quoted.ForwardJSON), []byte("7600000000000000123")) {
+			t.Fatal(quoted)
+		}
+	}
+}

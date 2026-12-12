@@ -26,7 +26,6 @@ import (
 
 	"gobot/internal/config"
 	"gobot/internal/engine"
-	"gobot/internal/login"
 	"gobot/internal/media"
 	"gobot/internal/webapi"
 )
@@ -266,6 +265,9 @@ func (g *Gateway) EmitMessage(m engine.IncomingMessage) {
 func addContent(ev map[string]any, m engine.IncomingMessage) {
 	ev["text"] = m.Text
 	ev["awe_type"] = m.AweType
+	if m.ForwardJSON != "" {
+		ev["forward_json"] = m.ForwardJSON
+	}
 	if m.Image != nil {
 		ev["image"] = imageEvent(m.Image)
 	}
@@ -535,17 +537,30 @@ func (g *Gateway) dispatch(name string, in map[string]any) any {
 	switch name {
 	case "get_user_info":
 		sec := getStr(in, "sec_uid")
+		// passport/account/info may return an unrelated default avatar.
 		if getStr(in, "uid") == g.acc.UID && g.acc.UID != "" {
-			p := login.ProbeCookie(g.acc.Cookie, g.acc.DeviceID)
-			if (!p.Alive || p.UID != g.acc.UID) && sec == "" {
-				return errMsg(502, "获取自身资料失败")
-			}
-			if p.Alive && p.UID == g.acc.UID && p.Avatar != "" {
-				return okData(map[string]string{"uid": p.UID, "nickname": p.Name, "avatar": p.Avatar, "sec_uid": p.SecUID})
-			}
 			if sec == "" {
-				sec = p.SecUID
+				conversations, err := g.eng.ListConversations(50)
+				if err != nil {
+					return errMsg(502, "获取自身会话资料失败")
+				}
+				for _, conv := range conversations {
+					for _, member := range conv.Members {
+						if member.UID == g.acc.UID && member.SecUID != "" {
+							sec = member.SecUID
+							break
+						}
+					}
+					if sec != "" {
+						break
+					}
+				}
 			}
+			u, ok := webapi.ProfileAvatar(g.acc.Cookie, sec)
+			if !ok || u.UID != g.acc.UID {
+				return errMsg(404, "未找到抖音自身头像")
+			}
+			return okData(map[string]string{"uid": u.UID, "nickname": u.Nickname, "avatar": u.Avatar, "sec_uid": u.SecUID})
 		}
 		if sec == "" {
 			return errMsg(400, "缺少 sec_uid")
