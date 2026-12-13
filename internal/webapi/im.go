@@ -19,7 +19,7 @@ var webHTTP = &http.Client{Timeout: 15 * time.Second}
 const ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) douyinim/1.1.31 Chrome/130.0.6723.58 Electron/33.4.11 Safari/537.36"
 
 // User 解析出的用户。
-type User struct{ UID, SecUID, Nickname, Avatar string }
+type User struct{ UID, SecUID, Nickname, Avatar, Remark string }
 
 func encodeKV(m map[string]string) string {
 	parts := make([]string, 0, len(m))
@@ -69,6 +69,7 @@ func FetchUserInfo(cookie string, secUids []string, deviceID string) map[string]
 		Data []struct {
 			UID         json.RawMessage `json:"uid"`
 			SecUID      string          `json:"sec_uid"`
+			Remark      string          `json:"remark_name"`
 			Nickname    string          `json:"nickname"`
 			AvatarThumb struct {
 				URLList []string `json:"url_list"`
@@ -90,7 +91,7 @@ func FetchUserInfo(cookie string, secUids []string, deviceID string) map[string]
 		if uid == "null" {
 			uid = ""
 		}
-		out[d.SecUID] = User{UID: uid, SecUID: d.SecUID, Nickname: d.Nickname, Avatar: avatar}
+		out[d.SecUID] = User{UID: uid, SecUID: d.SecUID, Nickname: d.Nickname, Remark: d.Remark, Avatar: avatar}
 	}
 	return out
 }

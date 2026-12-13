@@ -18,7 +18,9 @@
 
 自身头像从抖音资料读取，不使用登录接口的默认头像。引用的表情可从 `reference.emoji.url` 取得，聊天记录可从 `forward_json` 或 `reference.forward_json` 读取原始 JSON 字符串。引用快照只随当前消息投递一次。
 
-`POST /api/get_user_info` 沿用动作鉴权。其他用户传 `{"sec_uid":"MS4…"}`，自身可传 `{"uid":"当前登录 UID"}`。成功时 data 包含 uid、sec_uid、nickname 和 avatar，ID 均为字符串。
+`POST /api/get_user_info` 沿用动作鉴权。其他用户传 `{"sec_uid":"MS4…"}`，自身可传 `{"uid":"当前登录 UID"}`。成功时 data 包含 uid、sec_uid、nickname、remark 和 avatar，ID 均为字符串。remark 仅在平台返回时可用，头像也可能为空。
+
+`POST /api/get_friends` 沿用动作鉴权。只查询登录账号自己的网页关注列表，参数 `{"offset":0}`。返回 data.friends（含 uid、sec_uid、nickname 和可用的 remark）、has_more、next_offset。只保留互关用户。网页会话失效、缺少关系字段或无法获取自身 sec_uid 时返回失败，不能视为空好友列表。
 
 `message` 和 `message_self` 可携带 `server_msg_id`、`awe_type`、`reference`、`proto` 和 `pb_base64`。优先使用 MessageBody 的字段 18（ReferenceInfo）关联原消息 ID，兼容正文中的 refmsg_content。reference 含 user_id、sec_uid、nickname、message_id 及 text/image/video/emoji，原消息 ID 可能为空。proto 是当前消息体的字段树，pb_base64 是对应的原始字节。超过 64 KiB 或只有 JSON 片段时省略 PB。
 

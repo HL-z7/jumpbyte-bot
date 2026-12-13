@@ -453,7 +453,7 @@ func (g *Gateway) handleHealth(w http.ResponseWriter, r *http.Request) {
 	bots := len(g.subs)
 	g.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"code": 0, "data": map[string]any{
-		"protocol": protocolVersion, "features": []string{"get_user_info", "send_forward", "pb_base64", "reference_info"}, "bots": bots, "accounts": g.list()}})
+		"protocol": protocolVersion, "features": []string{"get_friends", "get_user_info", "send_forward", "pb_base64", "reference_info"}, "bots": bots, "accounts": g.list()}})
 }
 
 // handleVideo /video?tkey=&skey= 视频解密代理：tkey 换 CDN 地址 → 下载 CENC MP4 → skey 解密 → 出明文可播 MP4。
@@ -512,7 +512,7 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 
 func knownAction(name string) bool {
 	switch name {
-	case "get_accounts", "send_text", "send_card", "send_action_card",
+	case "get_friends", "get_accounts", "send_text", "send_card", "send_action_card",
 		"send_emoji", "send_image", "send_reply", "send_video", "upload_image", "recall",
 		"get_video_url", "get_conversations", "get_user_info", "send_forward":
 		return true
@@ -533,46 +533,61 @@ func decodeB64(s string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(strings.TrimSpace(s))
 }
 
+func (g *Gateway) selfSecUID() string {
+	if g.acc.UID == "" {
+		return ""
+	}
+	convs, err := g.eng.ListConversations(50)
+	if err != nil {
+		return ""
+	}
+	for _, conv := range convs {
+		for _, member := range conv.Members {
+			if member.UID == g.acc.UID && member.SecUID != "" {
+				return member.SecUID
+			}
+		}
+	}
+	return ""
+}
+
 func (g *Gateway) dispatch(name string, in map[string]any) any {
 	switch name {
+	case "get_friends":
+		page, err := webapi.MutualFriends(g.acc.Cookie, g.acc.UID, g.selfSecUID(), getIntV(in, "offset"))
+		if err != nil {
+			return errMsg(502, err.Error())
+		}
+		return okData(page)
 	case "get_user_info":
 		sec := getStr(in, "sec_uid")
 		// passport/account/info may return an unrelated default avatar.
 		if getStr(in, "uid") == g.acc.UID && g.acc.UID != "" {
 			if sec == "" {
-				conversations, err := g.eng.ListConversations(50)
-				if err != nil {
-					return errMsg(502, "获取自身会话资料失败")
-				}
-				for _, conv := range conversations {
-					for _, member := range conv.Members {
-						if member.UID == g.acc.UID && member.SecUID != "" {
-							sec = member.SecUID
-							break
-						}
-					}
-					if sec != "" {
-						break
-					}
-				}
+				sec = g.selfSecUID()
 			}
 			u, ok := webapi.ProfileAvatar(g.acc.Cookie, sec)
 			if !ok || u.UID != g.acc.UID {
 				return errMsg(404, "未找到抖音自身头像")
 			}
-			return okData(map[string]string{"uid": u.UID, "nickname": u.Nickname, "avatar": u.Avatar, "sec_uid": u.SecUID})
+			return okData(map[string]string{"uid": u.UID, "nickname": u.Nickname, "remark": u.Remark, "avatar": u.Avatar, "sec_uid": u.SecUID})
 		}
 		if sec == "" {
 			return errMsg(400, "缺少 sec_uid")
 		}
 		u, ok := webapi.ResolveUsers(g.acc.Cookie, []string{sec}, g.acc.DeviceID)[sec]
 		if !ok || u.Avatar == "" {
-			u, ok = webapi.ProfileAvatar(g.acc.Cookie, sec)
+			if fallback, found := webapi.ProfileAvatar(g.acc.Cookie, sec); found {
+				if fallback.Remark == "" {
+					fallback.Remark = u.Remark
+				}
+				u, ok = fallback, true
+			}
 		}
 		if !ok {
 			return errMsg(404, "未找到用户头像")
 		}
-		return okData(map[string]string{"uid": u.UID, "nickname": u.Nickname, "avatar": u.Avatar, "sec_uid": u.SecUID})
+		return okData(map[string]string{"uid": u.UID, "nickname": u.Nickname, "remark": u.Remark, "avatar": u.Avatar, "sec_uid": u.SecUID})
 	case "get_accounts":
 		return okData(g.list())
 	case "send_forward":

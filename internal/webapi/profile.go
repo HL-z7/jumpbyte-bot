@@ -43,6 +43,7 @@ func parseProfile(r io.Reader, sec string) (User, bool) {
 		User   struct {
 			UID    json.RawMessage `json:"uid"`
 			Sec    string          `json:"sec_uid"`
+			Remark string          `json:"remark_name"`
 			Name   string          `json:"nickname"`
 			Large  asset           `json:"avatar_larger"`
 			Medium asset           `json:"avatar_medium"`
@@ -63,9 +64,12 @@ func parseProfile(r io.Reader, sec string) (User, bool) {
 	for _, a := range []asset{u.Large, u.Medium, u.Thumb} {
 		for _, s := range a.URLs {
 			if strings.HasPrefix(s, "https://") {
-				return User{UID: uid, SecUID: sec, Nickname: u.Name, Avatar: s}, true
+				return User{UID: uid, SecUID: sec, Nickname: u.Name, Remark: u.Remark, Avatar: s}, true
 			}
 		}
+	}
+	if u.Name != "" && uid != "" {
+		return User{UID: uid, SecUID: sec, Nickname: u.Name, Remark: u.Remark}, true
 	}
 	return User{}, false
 }
