@@ -42,6 +42,10 @@ type imapiEmojiURL struct {
 }
 
 type imapiEmojiContent struct {
+	EmojiSource            string        `json:"emoji_source,omitempty"`
+	EmojiType              string        `json:"emoji_type,omitempty"`
+	StickerType            int           `json:"sticker_type,omitempty"`
+	Version                int           `json:"version,omitempty"`
 	DisplayName            string        `json:"display_name"`
 	Height                 int           `json:"height"`
 	Width                  int           `json:"width"`
@@ -84,6 +88,9 @@ func (c *Client) SendEmojiResult(convID string, shortID uint64, e EmojiSpec) (Se
 		ShowNotice: false, ResourceType: 4, UpdateConversationTime: true,
 		URL:       imapiEmojiURL{URI: e.URL, URLList: []string{e.URL}},
 		CreatedAt: 0, IsCard: false, MsgHint: "", AweType: 507,
+	}
+	if strings.Trim(e.DisplayName, "[]") == "续火花" {
+		content.EmojiSource, content.EmojiType, content.StickerType, content.Version = "system_provided", "lite_emoji", 12, 2
 	}
 	return c.dispatchSend(convID, shortID, jsonNoEscape(content), msgTypeEmoji)
 }

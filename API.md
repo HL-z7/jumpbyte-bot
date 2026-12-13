@@ -365,7 +365,7 @@ curl -s $BASE/health
 
 拿 `conv_id` 调 `send_text` 就是回复，调 `send_reply` 就是引用回复。
 
-**语音消息**带 `voice`，包含毫秒时长 `duration`、`voice_wave`、`md5` 和 `resource_url`。下载地址 `resource_url.url_list` 可能为空或过期。网关不提供原生语音发送，适配器使用波形视频保留声音。
+**语音消息**带 `voice`，包含毫秒时长 `duration`、`voice_wave`、`md5` 和 `resource_url`。下载地址 `resource_url.url_list` 可能为空或过期。`POST /api/send_voice` 使用 `send_text` 相同的会话参数和原样返回的 `voice` 对象，仅能复用仍有效的抖音语音资源。缺少资源、时长、MD5 或播放地址会拒绝发送。普通文件不能直接上传为语音，适配器对本地音频与合并转发使用波形视频。
 
 **视频消息**带 `video`（无 `image`）：
 
