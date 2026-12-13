@@ -118,6 +118,8 @@ type Client struct {
 	OnRaw       func([]byte) // 可选：每收到一帧原始 payload 就回调（调试用）
 	seq         int64
 	selfSecUID  atomic.Pointer[string]
+	selfShort   atomic.Uint64
+	staging     atomic.Bool
 	shortIDs    sync.Map // convID(string) -> conv_short_id(uint64)，从收到的消息里学，发送时回填
 }
 

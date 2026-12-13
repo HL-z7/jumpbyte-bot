@@ -14,9 +14,10 @@ const MaxForwardItems = 200
 var ErrForwardSize = errors.New("合并转发超出内嵌正文限制")
 
 type ForwardItem struct {
-	Name  string      `json:"nickname"`
-	Text  string      `json:"text"`
-	Image *ImageAsset `json:"image,omitempty"`
+	origin *forwardOrigin
+	Name   string      `json:"nickname"`
+	Text   string      `json:"text"`
+	Image  *ImageAsset `json:"image,omitempty"`
 }
 
 func (c *Client) SendForward(conv string, short uint64, title string, items []ForwardItem) (SendResult, error) {
@@ -32,7 +33,27 @@ func (c *Client) SendForward(conv string, short uint64, title string, items []Fo
 	return c.dispatchSend(conv, short, body, msgTypeForward)
 }
 
-// 这些是机器人生成的正文，没有已发布的原始消息。ID 只用于卡片内的索引关联。
+// 仅从已校验的机器人自聊回执填充，外部 JSON 不能指定任意人的消息。
+type forwardOrigin struct {
+	id, created, index, version, status uint64
+	content                             string
+}
+
+func (c *Client) selfOrigin(conv string, short, id uint64, expected string) (*forwardOrigin, error) {
+	if conv != "0:1:"+c.CkUid+":"+c.CkUid || short == 0 || id == 0 {
+		return nil, fmt.Errorf("自聊标识无效")
+	}
+	msg, err := c.LookupMessage(conv, short, id)
+	if err != nil || msg.SenderID != c.CkUid || msg.Text != expected || msg.AweType != 700 {
+		return nil, fmt.Errorf("自聊原文校验失败")
+	}
+	fields := decodeTop(msg.RawPB)
+	if firstVarint(fields, 5) != short || firstVarint(fields, 6) != msgTypeText || firstVarint(fields, 10) == 0 {
+		return nil, fmt.Errorf("原消息元数据不完整")
+	}
+	return &forwardOrigin{id: id, created: firstVarint(fields, 10), index: firstVarint(fields, 17), version: firstVarint(fields, 11), status: firstVarint(fields, 12), content: firstStr(fields, 8)}, nil
+}
+
 func buildForward(self, sec, conv string, short uint64, kind int, title string, items []ForwardItem, now time.Time) (string, error) {
 	uid, err := strconv.ParseInt(self, 10, 64)
 	if err != nil || uid <= 0 {
@@ -47,8 +68,9 @@ func buildForward(self, sec, conv string, short uint64, kind int, title string, 
 	type object = map[string]any
 	var preview, index, inline []object
 	for i, item := range items {
-		stamp := now.UnixMicro() - int64(len(items)-1-i)
-		id := stamp * 1000
+		stamp := uint64(now.UnixMilli() - int64(len(items)-1-i))
+		id := stamp * 1000000
+		position, version, status := uint64(i+1), uint64(0), uint64(0)
 		name := strings.TrimSpace(item.Name)
 		text := strings.TrimSpace(item.Text)
 		typ, awe := msgTypeText, 700
@@ -69,6 +91,9 @@ func buildForward(self, sec, conv string, short uint64, kind int, title string, 
 			}
 			content = jsonNoEscape(imapiTextContent{AweType: awe, RichTextInfos: []any{}, Text: body})
 		}
+		if o := item.origin; o != nil {
+			id, stamp, position, version, status, content = o.id, o.created, o.index, o.version, o.status, o.content
+		}
 		if i < 3 {
 			if r := []rune(text); len(r) > 64 {
 				text = string(r[:63]) + "…"
@@ -79,7 +104,7 @@ func buildForward(self, sec, conv string, short uint64, kind int, title string, 
 		inline = append(inline, object{
 			"server_message_id": id, "sender": uid, "sec_sender": sec, "message_type": typ, "create_time": stamp,
 			"conversation_id": conv, "conversation_short_id": short, "conversation_type": kind,
-			"index_in_conversation_v2": i + 1, "content": content, "ext": object{}, "status": 0, "version": 0,
+			"index_in_conversation_v2": position, "content": content, "ext": object{}, "status": status, "version": version, "degrade_info": "",
 		})
 	}
 	body := jsonNoEscape(object{

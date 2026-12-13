@@ -28,7 +28,7 @@ type Conversation struct {
 	Members     []ConvMember `json:"members"`
 }
 
-// ListConversations 拉会话列表（cmd 2006）。count 拉取条数（默认 20）。
+// cmd 2006 的 f3 是会话类型。分别请求私信和群，各自使用服务端游标。
 func (c *Client) ListConversations(count int) ([]Conversation, error) {
 	if strings.TrimSpace(c.CkUid) == "" {
 		return nil, fmt.Errorf("未初始化：缺少 user_id")
@@ -36,32 +36,75 @@ func (c *Client) ListConversations(count int) ([]Conversation, error) {
 	if count <= 0 {
 		count = 20
 	}
-	// 内层参数照 HAR：f1=1 f2=0(cursor) f3=2 f4=count
-	inner := concat(
-		encodeFieldVarint(1, 1),
-		encodeFieldVarint(2, 0),
-		encodeFieldVarint(3, 2),
-		encodeFieldVarint(4, uint64(count)),
-	)
-	body := c.buildEnvelope(2006, 2006, inner, "0") // device_id 照 HAR 为 "0"
-	rb, err := c.postIMAPIRaw(imapiConvListURL, body)
+	if count > 500 {
+		count = 500
+	}
+	convs, err := listConvPages(count, func(kind, cursor, limit uint64) ([]byte, error) {
+		inner := concat(encodeFieldVarint(1, 1), encodeFieldVarint(2, cursor), encodeFieldVarint(3, kind), encodeFieldVarint(4, limit))
+		return c.postIMAPIRaw(imapiConvListURL, c.buildEnvelope(2006, 2006, inner, "0"))
+	})
 	if err != nil {
 		return nil, err
 	}
-	if status, ok := searchPath(decodeTop(rb), []int{3}); ok && status != 0 {
-		return nil, fmt.Errorf("拉会话列表失败 status=%d: %s", status, snippet(rb))
-	}
-	conversations := parseConvListResp(rb)
-	for _, conv := range conversations {
+	for _, conv := range convs {
+		c.learnSelfConversation(conv)
+		if short := ParseUint(conv.ShortID); short != 0 {
+			c.shortIDs.Store(conv.ConvID, short)
+		}
 		for _, m := range conv.Members {
 			if m.UID == c.CkUid && m.SecUID != "" {
 				sec := m.SecUID
 				c.selfSecUID.Store(&sec)
-				return conversations, nil
 			}
 		}
 	}
-	return conversations, nil
+	return convs, nil
+}
+
+func listConvPages(count int, fetch func(uint64, uint64, uint64) ([]byte, error)) ([]Conversation, error) {
+	var out []Conversation
+	ids := map[string]bool{}
+	for _, kind := range []uint64{convTypeSingle, convTypeGroup} {
+		var cursor uint64
+		seen := map[uint64]bool{}
+		remaining := count
+		for remaining > 0 && len(seen) < 20 && !seen[cursor] {
+			seen[cursor] = true
+			limit := remaining
+			if limit > 50 {
+				limit = 50
+			}
+			rb, err := fetch(kind, cursor, uint64(limit))
+			if err != nil {
+				return nil, fmt.Errorf("拉取会话类型 %d 失败", kind)
+			}
+			top := decodeTop(rb)
+			if code := firstVarint(top, 3); code != 0 {
+				return nil, fmt.Errorf("会话类型 %d 返回状态 %d", kind, code)
+			}
+			box := firstMsg(firstMsg(top, 6), 2006)
+			if box == nil {
+				return nil, fmt.Errorf("会话类型 %d 缺少列表", kind)
+			}
+			for _, row := range childMsgs(box, 1) {
+				v := parseConversation(row)
+				if v.ConvID == "" || ids[v.ConvID] || uint64(v.ConvType) != kind {
+					continue
+				}
+				ids[v.ConvID] = true
+				out = append(out, v)
+				remaining--
+				if remaining == 0 {
+					break
+				}
+			}
+			if firstVarint(box, 2) == 0 {
+				break
+			}
+			cursor = firstVarint(box, 3)
+		}
+	}
+	return out, nil
 }
 
 // parseConvListResp 解会话列表响应：f6 → f2006 → 重复的 f1 每个是一条会话。

@@ -457,7 +457,7 @@ func (g *Gateway) handleHealth(w http.ResponseWriter, r *http.Request) {
 	bots := len(g.subs)
 	g.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"code": 0, "data": map[string]any{
-		"protocol": protocolVersion, "features": []string{"get_message", "get_friends", "get_user_info", "send_forward", "pb_base64", "reference_info"}, "bots": bots, "accounts": g.list()}})
+		"protocol": protocolVersion, "features": []string{"send_forward_staged", "get_message", "get_friends", "get_user_info", "send_forward", "pb_base64", "reference_info"}, "bots": bots, "accounts": g.list()}})
 }
 
 // handleVideo /video?tkey=&skey= 视频解密代理：tkey 换 CDN 地址 → 下载 CENC MP4 → skey 解密 → 出明文可播 MP4。
@@ -516,7 +516,7 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 
 func knownAction(name string) bool {
 	switch name {
-	case "get_message", "get_friends", "get_accounts", "send_text", "send_card", "send_action_card",
+	case "send_forward_staged", "get_message", "get_friends", "get_accounts", "send_text", "send_card", "send_action_card",
 		"send_emoji", "send_image", "send_reply", "send_video", "upload_image", "recall",
 		"get_video_url", "get_conversations", "get_user_info", "send_forward":
 		return true
@@ -613,8 +613,8 @@ func (g *Gateway) dispatch(name string, in map[string]any) any {
 		return okData(map[string]string{"uid": u.UID, "nickname": u.Nickname, "remark": u.Remark, "avatar": u.Avatar, "sec_uid": u.SecUID})
 	case "get_accounts":
 		return okData(g.list())
-	case "send_forward":
-		return g.actionSendForward(in)
+	case "send_forward", "send_forward_staged":
+		return g.actionSendForward(in, name == "send_forward_staged")
 	case "send_text":
 		return g.actionSendText(in)
 	case "send_image":

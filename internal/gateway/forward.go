@@ -6,7 +6,7 @@ import (
 	"gobot/internal/engine"
 )
 
-func (g *Gateway) actionSendForward(in map[string]any) any {
+func (g *Gateway) actionSendForward(in map[string]any, staged bool) any {
 	conv, short, msg := g.resolveConv(in)
 	if msg != "" {
 		return errMsg(400, msg)
@@ -28,7 +28,21 @@ func (g *Gateway) actionSendForward(in map[string]any) any {
 			return errMsg(400, "每条记录需提供文本或已上传的图片")
 		}
 	}
-	result, err := g.eng.SendForward(conv, short, getStr(in, "title"), items)
+	var result engine.SendResult
+	if staged {
+		sender, ok := g.eng.(interface {
+			SendStagedForward(string, uint64, string, []engine.ForwardItem) (engine.SendResult, error)
+		})
+		if !ok {
+			return errMsg(501, "不支持自聊中转")
+		}
+		result, err = sender.SendStagedForward(conv, short, getStr(in, "title"), items)
+		if errors.Is(err, engine.ErrStage) {
+			return errMsg(422, err.Error())
+		}
+	} else {
+		result, err = g.eng.SendForward(conv, short, getStr(in, "title"), items)
+	}
 	if errors.Is(err, engine.ErrForwardSize) {
 		return errMsg(413, err.Error())
 	}

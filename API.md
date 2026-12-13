@@ -14,6 +14,12 @@
 
 实现参考 [合并转发记录格式](https://github.com/TeamBreakerr/douyin-chat-export/blob/main/docs/merged-forward-records.md) 和 [ShareMergeContent](https://github.com/cxxsheng/TiktokSource/blob/main/com/ss/android/ugc/aweme/im/sdk/chat/model/ShareMergeContent.java)。已从 Android 客户端确认合并转发消息类型为 136，真实投递和客户端兼容性仍待验证。
 
+### 自聊中转
+
+`POST /api/send_forward_staged` 使用 send_forward 的会话参数和文本 items，每次最多 20 条，每条含昵称最多 1500 字符。**会在当前登录账号自己的自聊中逐条发送并保留原文**。网关检查自聊会话和成员，逐条按真实 ID 回读校验，只把最终卡片提交给目标。422 表示中转失败、没有向目标提交，但自聊可能已有部分原文。超时或 500 不要自动重发。
+
+get_conversations 按私信和群聊分别同步，count 为每种类型的上限（默认 20，最高 500）。其中包含可能存在的自聊。私信关系无法证明双方互关。
+
 ## 用户资料和消息扩展
 
 `POST /api/get_message` 传入 conv_id、server_msg_id（均为十进制字符串或原会话 ID），可附 conv_short_id。按当前登录账号权限读取指定消息，成功返回 sender_id、原始 MessageBody 的 pb_base64 和 proto。不可读取时返回错误。引用事件中的 reference.snapshot_pb_base64 与 snapshot_proto 只表示引用字段自身，不能当作原消息使用。

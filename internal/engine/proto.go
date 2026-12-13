@@ -146,7 +146,7 @@ func decodeProtobuf(data []byte, depth int) []ProtoField {
 			looksJson := textOk && trimmed != "" && (trimmed[0] == '{' || trimmed[0] == '[')
 			// sec_uid("MS4...")、URL、纯数字、uuid/hex 令牌(client_message_id 等)都是可打印标量串，
 			// 字节常能误当嵌套 message 解开(数字全是合法 varint、uuid 随机命中)，硬判为字符串。
-			looksToken := textOk && (strings.HasPrefix(trimmed, "MS4") ||
+			looksToken := textOk && (strings.HasPrefix(trimmed, "MS4") || strings.HasPrefix(trimmed, "0:1:") ||
 				strings.HasPrefix(trimmed, "http://") || strings.HasPrefix(trimmed, "https://") ||
 				isDigits(trimmed) || looksHexToken(trimmed))
 
