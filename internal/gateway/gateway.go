@@ -249,13 +249,17 @@ func (g *Gateway) EmitMessage(m engine.IncomingMessage) {
 	if m.ServerMsgID != 0 {
 		ev["server_msg_id"] = strconv.FormatUint(m.ServerMsgID, 10)
 	}
-	if len(m.RawPB) > 0 && len(m.RawPB) <= 65536 {
+	if len(m.RawPB) > 0 && len(m.RawPB) <= 256<<10 {
 		ev["proto"] = m.Proto
 		ev["pb_base64"] = m.RawPB
 	}
 	if r := m.Reference; r != nil {
 		ref := map[string]any{"user_id": r.UID, "sec_uid": r.SecUID, "nickname": r.Nickname, "message_id": r.ID}
 		addContent(ref, r.Message)
+		if len(r.SnapshotPB) > 0 {
+			ref["snapshot_pb_base64"] = r.SnapshotPB
+			ref["snapshot_proto"] = r.SnapshotProto
+		}
 		ev["reference"] = ref
 	}
 	addContent(ev, m)
@@ -453,7 +457,7 @@ func (g *Gateway) handleHealth(w http.ResponseWriter, r *http.Request) {
 	bots := len(g.subs)
 	g.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"code": 0, "data": map[string]any{
-		"protocol": protocolVersion, "features": []string{"get_friends", "get_user_info", "send_forward", "pb_base64", "reference_info"}, "bots": bots, "accounts": g.list()}})
+		"protocol": protocolVersion, "features": []string{"get_message", "get_friends", "get_user_info", "send_forward", "pb_base64", "reference_info"}, "bots": bots, "accounts": g.list()}})
 }
 
 // handleVideo /video?tkey=&skey= 视频解密代理：tkey 换 CDN 地址 → 下载 CENC MP4 → skey 解密 → 出明文可播 MP4。
@@ -512,7 +516,7 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 
 func knownAction(name string) bool {
 	switch name {
-	case "get_friends", "get_accounts", "send_text", "send_card", "send_action_card",
+	case "get_message", "get_friends", "get_accounts", "send_text", "send_card", "send_action_card",
 		"send_emoji", "send_image", "send_reply", "send_video", "upload_image", "recall",
 		"get_video_url", "get_conversations", "get_user_info", "send_forward":
 		return true
@@ -553,6 +557,25 @@ func (g *Gateway) selfSecUID() string {
 
 func (g *Gateway) dispatch(name string, in map[string]any) any {
 	switch name {
+	case "get_message":
+		conv, short, why := g.resolveConv(in)
+		id := engine.ParseUint(getStr(in, "server_msg_id"))
+		if why != "" || id == 0 {
+			return errMsg(400, "缺少会话或消息 ID")
+		}
+		reader, ok := g.eng.(interface {
+			LookupMessage(string, uint64, uint64) (engine.IncomingMessage, error)
+		})
+		if !ok {
+			return errMsg(501, "不支持回查原消息")
+		}
+		m, err := reader.LookupMessage(conv, short, id)
+		if err != nil {
+			return errMsg(404, err.Error())
+		}
+		data := map[string]any{"conv_id": m.ConvID, "server_msg_id": strconv.FormatUint(m.ServerMsgID, 10), "sender_id": m.SenderID, "pb_base64": m.RawPB, "proto": m.Proto}
+		addContent(data, m)
+		return okData(data)
 	case "get_friends":
 		page, err := webapi.MutualFriends(g.acc.Cookie, g.acc.UID, g.selfSecUID(), getIntV(in, "offset"))
 		if err != nil {

@@ -408,7 +408,7 @@ func (c *Client) collectChat(fields []ProtoField, raw []byte, out *[]chatItem, s
 					if p, ok := c.parseChatJsonItem(obj, senderID, selfUid); ok {
 						var tree []map[string]any
 						var pb []byte
-						if len(raw) <= 64*1024 && senderID != "" && convID != "" {
+						if len(raw) <= maxMessagePB && senderID != "" && convID != "" {
 							tree, pb = fieldsToTree(fields), raw
 						}
 						*out = append(*out, chatItem{
@@ -596,6 +596,17 @@ func parseEmoji(obj map[string]any) *ImEmoji {
 
 // parseMessageDisplay 各类消息体的展示文案：文本 > 富文本 > 卡片标题 > 提示语。
 func (c *Client) parseMessageDisplay(obj map[string]any) string {
+	if toInt(obj["aweType"]) == 800 {
+		title, _ := obj["content_title"].(string)
+		if title == "" {
+			title, _ = obj["content_name"].(string)
+		}
+		text := "[分享视频] " + title
+		if id := toStr(obj["itemId"]); id != "" && isDigits(id) && id != "0" {
+			text += "\nhttps://www.douyin.com/video/" + id
+		}
+		return strings.TrimSpace(text)
+	}
 	if t, ok := obj["text"].(string); ok && t != "" {
 		return t
 	}
@@ -749,6 +760,8 @@ func strList(v any) []string {
 type Reference struct {
 	UID, SecUID, Nickname, ID string
 	Message                   IncomingMessage
+	SnapshotPB                []byte
+	SnapshotProto             []map[string]any
 }
 
 func (c *Client) reference(obj map[string]any, self string) *Reference {

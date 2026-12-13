@@ -47,6 +47,13 @@ func (c *Client) messageReference(fields []ProtoField, obj map[string]any, self 
 		ref = &Reference{}
 	}
 	ref.ID = u64str(id)
+	for _, f := range fields {
+		if f.Field == 18 && f.Type == "message" && len(f.VBytes) > 0 && len(f.VBytes) <= maxMessagePB {
+			ref.SnapshotPB = f.VBytes
+			ref.SnapshotProto = fieldsToTree(f.VMsg)
+			break
+		}
+	}
 	if ref.Message.Text == "" {
 		ref.Message.Text = hint
 	}

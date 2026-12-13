@@ -63,7 +63,13 @@ func parseFriends(r io.Reader, offset int) (FriendPage, error) {
 			Mutual   bool            `json:"is_friend"`
 		} `json:"followings"`
 	}
-	if json.NewDecoder(r).Decode(&body) != nil || body.Status == nil || *body.Status != 0 || body.Rows == nil {
+	if json.NewDecoder(r).Decode(&body) != nil || body.Status == nil {
+		return FriendPage{}, errors.New("关注列表响应无效")
+	}
+	if *body.Status == 8 {
+		return FriendPage{}, errors.New("抖音网页端未登录，IM 在线状态不代表网页授权")
+	}
+	if *body.Status != 0 || body.Rows == nil {
 		return FriendPage{}, errors.New("当前登录会话无法读取网页关注列表")
 	}
 	page := FriendPage{Friends: []Friend{}, Next: offset + len(body.Rows)}
