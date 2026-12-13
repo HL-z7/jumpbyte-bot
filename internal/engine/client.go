@@ -207,79 +207,57 @@ func (c *Client) makeClient(wsURL string) (*WsConn, error) {
 
 // -- 收发主循环 -------------------------------------------------------------
 
-// RunSession 心跳 + 收包主循环，返回断开原因：stop（被要求停止）或 disconnect（连接断了）。
+// RunSession distinguishes a dead peer from a quiet chat.
 func (c *Client) RunSession(conn *WsConn, onMessage func(IncomingMessage), shouldStop func() bool) string {
-	const heartbeat = 15 * time.Second
-	const deadAfter = 40 * time.Second
+	return c.runSession(conn, onMessage, shouldStop, 15*time.Second, 40*time.Second)
+}
 
-	var lastRecv atomic.Int64
-	lastRecv.Store(time.Now().Unix())
-	reason := "disconnect"
-	stop := make(chan struct{})
-	var once sync.Once
-	done := func() { once.Do(func() { close(stop) }) }
-
-	go func() {
-		t := time.NewTicker(heartbeat)
-		defer t.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-t.C:
-				conn.Ping()
-				if time.Now().Unix()-lastRecv.Load() > int64(deadAfter/time.Second) {
-					done()
-					return
-				}
-			}
-		}
-	}()
-
+func (c *Client) runSession(conn *WsConn, onMessage func(IncomingMessage), shouldStop func() bool, heartbeat, deadAfter time.Duration) string {
+	defer conn.Close()
+	ping := time.NewTicker(heartbeat)
+	defer ping.Stop()
+	var stop <-chan time.Time
 	if shouldStop != nil {
-		go func() {
-			t := time.NewTicker(2 * time.Second)
-			defer t.Stop()
-			for {
-				select {
-				case <-stop:
-					return
-				case <-t.C:
-					if shouldStop() {
-						reason = "stop"
-						done()
-						return
-					}
-				}
-			}
-		}()
+		poll := time.NewTicker(2 * time.Second)
+		defer poll.Stop()
+		stop = poll.C
 	}
-
-loop:
-	for {
-		select {
-		case <-stop:
-			break loop
-		default:
-		}
-		raw, err := conn.Receive(time.Second)
-		if err != nil {
-			break
-		}
-		if raw != nil {
-			lastRecv.Store(time.Now().Unix())
-		}
+	deliver := func(raw []byte) {
 		if len(raw) == 0 {
-			continue
+			return
 		}
 		if c.OnRaw != nil {
 			c.OnRaw(raw)
 		}
 		c.handleIncoming(raw, onMessage)
 	}
-	done()
-	conn.Close()
-	return reason
+	for {
+		select {
+		case <-stop:
+			if shouldStop() {
+				return "stop"
+			}
+		case <-ping.C:
+			if last := conn.lastActivity.Load(); last != nil && time.Since(*last) > deadAfter {
+				return "heartbeat_timeout"
+			}
+			if err := conn.Ping(); err != nil {
+				return "ping_failed"
+			}
+		case raw := <-conn.msgs:
+			deliver(raw)
+		case <-conn.done:
+			// Deliver already queued frames before reporting the disconnect.
+			for {
+				select {
+				case raw := <-conn.msgs:
+					deliver(raw)
+				default:
+					return "disconnect"
+				}
+			}
+		}
+	}
 }
 
 func (c *Client) handleIncoming(raw []byte, onMessage func(IncomingMessage)) {

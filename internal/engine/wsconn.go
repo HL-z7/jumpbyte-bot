@@ -26,13 +26,14 @@ const maxFrameBytes = 33_554_432
 
 // WsConn 对应 TS WsConnection：连接（可走代理）+ receive(timeout) 拉模型收包 + send/ping/close。
 type WsConn struct {
-	ws       *websocket.Conn
-	msgs     chan []byte
-	done     chan struct{}
-	writeMu  sync.Mutex
-	closeMu  sync.Mutex
-	closed   atomic.Bool
-	closeErr atomic.Value // error
+	ws           *websocket.Conn
+	msgs         chan []byte
+	done         chan struct{}
+	writeMu      sync.Mutex
+	closeMu      sync.Mutex
+	closed       atomic.Bool
+	closeErr     atomic.Value // error
+	lastActivity atomic.Pointer[time.Time]
 }
 
 // wsConnect 建立连接；握手失败抛错。headers 里的 Sec-WebSocket-Protocol 会转成子协议。
@@ -81,6 +82,12 @@ func wsConnect(rawURL string, headers map[string]string, px *WsProxy, handshakeT
 	ws.SetReadLimit(maxFrameBytes)
 
 	c := &WsConn{ws: ws, msgs: make(chan []byte, 256), done: make(chan struct{})}
+	// ReadMessage consumes control frames internally. A quiet chat with
+	// successful Pong replies is still a healthy IM connection.
+	c.markAlive()
+	ws.SetPongHandler(func(string) error { c.markAlive(); return nil })
+	respond := ws.PingHandler()
+	ws.SetPingHandler(func(data string) error { c.markAlive(); return respond(data) })
 	go c.reader()
 	return c, nil
 }
@@ -123,6 +130,11 @@ func applyProxy(d *websocket.Dialer, px *WsProxy) error {
 	return nil
 }
 
+func (c *WsConn) markAlive() {
+	now := time.Now()
+	c.lastActivity.Store(&now)
+}
+
 func (c *WsConn) reader() {
 	for {
 		_, data, err := c.ws.ReadMessage()
@@ -130,6 +142,7 @@ func (c *WsConn) reader() {
 			c.setClosed(err)
 			return
 		}
+		c.markAlive()
 		select {
 		case c.msgs <- data:
 		case <-c.done:
@@ -203,14 +216,12 @@ func (c *WsConn) Send(data []byte) error {
 	return c.ws.WriteMessage(websocket.BinaryMessage, data)
 }
 
-// Ping 发送 WebSocket ping 控制帧（失败静默，下次 Receive 会感知断开）。
-func (c *WsConn) Ping() {
+// WriteControl can run concurrently with a data write.
+func (c *WsConn) Ping() error {
 	if c.closed.Load() {
-		return
+		return c.err()
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	_ = c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
+	return c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
 }
 
 // Close 关闭连接。
