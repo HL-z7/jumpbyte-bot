@@ -51,24 +51,28 @@ func (c *Client) UploadImage(imageBytes []byte) (ImageAsset, error) {
 	}
 
 	size := len(imageBytes)
-	crc := fmt.Sprintf("%08x", crc32.ChecksumIEEE(imageBytes))
+	blob, key, err := sealImage(imageBytes)
+	if err != nil {
+		return out, err
+	}
+	crc := fmt.Sprintf("%08x", crc32.ChecksumIEEE(blob))
 	w, h := 0, 0
 	if cfg, _, e := image.DecodeConfig(bytes.NewReader(imageBytes)); e == nil {
 		w, h = cfg.Width, cfg.Height
 	}
 
-	storeURI, auth, host, sessionKey, err := c.applyUpload(creds, creds.SpaceName, "image", size)
+	storeURI, auth, host, sessionKey, err := c.applyUpload(creds, creds.SpaceName, "image", len(blob))
 	if err != nil {
 		return out, fmt.Errorf("ApplyUpload 失败: %w", err)
 	}
-	if err := c.tosPut(host, storeURI, auth, crc, imageBytes); err != nil {
+	if err := c.tosPut(host, storeURI, auth, crc, blob); err != nil {
 		return out, fmt.Errorf("TOS 上传失败: %w", err)
 	}
-	oid, skey, md5s, err := c.commitUpload(creds, sessionKey)
+	oid, _, _, err := c.commitUpload(creds, sessionKey)
 	if err != nil {
 		return out, fmt.Errorf("CommitUpload 失败: %w", err)
 	}
-	return ImageAsset{Oid: oid, Skey: skey, Md5: md5s, DataSize: size, CoverWidth: w, CoverHeight: h}, nil
+	return ImageAsset{Oid: oid, Skey: key, Md5: mediaMD5(imageBytes), DataSize: size, CoverWidth: w, CoverHeight: h}, nil
 }
 
 // getUploadConfig GET config/v2 拿 STS 凭证 + space_name（cookie 鉴权，无 a_bogus）。
@@ -174,8 +178,8 @@ func (c *Client) tosPut(host, storeURI, auth, crc string, data []byte) error {
 	return nil
 }
 
-// commitUpload POST CommitUploadInner（SigV4）→ oid(Encryption.Uri), skey, md5。
-func (c *Client) commitUpload(cr stsCreds, sessionKey string) (oid, skey, md5s string, err error) {
+// commitUpload 返回上传对象 URI，视频还包含 Vid 和文件 MD5。
+func (c *Client) commitUpload(cr stsCreds, sessionKey string) (oid, vid, md5s string, err error) {
 	query := map[string]string{"Action": "CommitUploadInner", "Version": "2020-11-19", "SpaceName": cr.SpaceName}
 	body, _ := json.Marshal(map[string]string{"SessionKey": sessionKey})
 	req := vodSignedRequest("POST", query, body, cr)
@@ -189,22 +193,26 @@ func (c *Client) commitUpload(cr stsCreds, sessionKey string) (oid, skey, md5s s
 	var j struct {
 		Result struct {
 			Results []struct {
-				Encryption struct {
-					Uri       string `json:"Uri"`
-					SecretKey string `json:"SecretKey"`
-					SourceMd5 string `json:"SourceMd5"`
-				} `json:"Encryption"`
+				Uri       string
+				Vid       string
+				VideoMeta struct {
+					Uri string
+					Md5 string
+				}
 			} `json:"Results"`
 		} `json:"Result"`
 	}
 	if json.Unmarshal(rb, &j) != nil || len(j.Result.Results) == 0 {
 		return "", "", "", fmt.Errorf("响应异常: %s", snippet(rb))
 	}
-	en := j.Result.Results[0].Encryption
-	if en.Uri == "" || en.SecretKey == "" {
-		return "", "", "", fmt.Errorf("无加密信息: %s", snippet(rb))
+	r := j.Result.Results[0]
+	if r.VideoMeta.Uri != "" {
+		return r.VideoMeta.Uri, r.Vid, r.VideoMeta.Md5, nil
 	}
-	return en.Uri, en.SecretKey, en.SourceMd5, nil
+	if r.Uri != "" {
+		return r.Uri, "", "", nil
+	}
+	return "", "", "", fmt.Errorf("未返回媒体地址")
 }
 
 // -- AWS SigV4 --------------------------------------------------------------

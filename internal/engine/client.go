@@ -103,6 +103,7 @@ type IncomingMessage struct {
 	Text        string
 	AweType     int
 	Image       *ImImage
+	Voice       *VoiceAsset
 	Video       *ImVideo
 	Emoji       *ImEmoji
 	Direction   string // recv / sent
@@ -291,7 +292,7 @@ func (c *Client) handleIncoming(raw []byte, onMessage func(IncomingMessage)) {
 		onMessage(IncomingMessage{
 			ForwardJSON: it.forwardJSON, ServerMsgID: it.serverMsgID, Reference: it.reference, Proto: it.proto, RawPB: it.rawPB,
 			ConvID: convID, IsGroup: isGroupConv(convID), SenderID: it.senderID, SenderMs4: it.senderMs4,
-			Text: it.text, AweType: it.aweType, Image: it.image, Video: it.video, Emoji: it.emoji, Direction: it.direction,
+			Text: it.text, AweType: it.aweType, Image: it.image, Voice: it.voice, Video: it.video, Emoji: it.emoji, Direction: it.direction,
 		})
 	}
 }
@@ -334,6 +335,7 @@ type chatItem struct {
 	text        string
 	aweType     int
 	image       *ImImage
+	voice       *VoiceAsset
 	video       *ImVideo
 	emoji       *ImEmoji
 }
@@ -343,6 +345,7 @@ type parsedItem struct {
 	aweType   int
 	direction string
 	image     *ImImage
+	voice     *VoiceAsset
 	video     *ImVideo
 	emoji     *ImEmoji
 }
@@ -419,7 +422,7 @@ func (c *Client) collectChat(fields []ProtoField, raw []byte, out *[]chatItem, s
 							serverMsgID: firstVarint(fields, 3),
 							direction:   p.direction, convID: convID, senderID: senderID,
 							senderMs4: senderMs4, text: p.text, aweType: p.aweType,
-							image: p.image, video: p.video, emoji: p.emoji,
+							image: p.image, voice: p.voice, video: p.video, emoji: p.emoji,
 						})
 					}
 				}
@@ -478,7 +481,7 @@ func (c *Client) collectChatFromRawJson(payload []byte, out *[]chatItem, selfUid
 		seen[key] = true
 		*out = append(*out, chatItem{
 			reference: c.reference(obj, selfUid), direction: p.direction, convID: convID, text: p.text, aweType: p.aweType,
-			image: p.image, video: p.video, emoji: p.emoji,
+			image: p.image, voice: p.voice, video: p.video, emoji: p.emoji,
 		})
 	}
 }
@@ -531,6 +534,17 @@ func (c *Client) parseChatJsonItem(obj map[string]any, senderID, selfUid string)
 		}
 	}
 
+	var voice *VoiceAsset
+	if ru, ok := obj["resource_url"].(map[string]any); ok && aweType == 0 && toInt(obj["duration"]) > 0 && video == nil && (toStr(ru["uri"]) != "" || len(strList(ru["url_list"])) > 0) {
+		voice = &VoiceAsset{Duration: toInt(obj["duration"]), Md5: toStr(obj["md5"])}
+		voice.Resource.URI = toStr(ru["uri"])
+		voice.Resource.URLs = strList(ru["url_list"])
+		if wave, ok := obj["voice_wave"].([]any); ok {
+			for _, value := range wave {
+				voice.Wave = append(voice.Wave, toInt(value))
+			}
+		}
+	}
 	// 表情（aweType 507）：往往没有 text 字段，须在"文本判空"前抠出，否则被丢。url 是明文图。
 	var emoji *ImEmoji
 	if aweType == 507 {
@@ -549,6 +563,8 @@ func (c *Client) parseChatJsonItem(obj map[string]any, senderID, selfUid string)
 	}
 	if text == "" {
 		switch {
+		case voice != nil:
+			text = "[语音]"
 		case video != nil:
 			text = "[视频]"
 		case image != nil:
@@ -574,7 +590,7 @@ func (c *Client) parseChatJsonItem(obj map[string]any, senderID, selfUid string)
 	if self != "" && sid != "" && sid == self {
 		dir = "sent"
 	}
-	return parsedItem{text: text, aweType: aweType, direction: dir, image: image, video: video, emoji: emoji}, true
+	return parsedItem{text: text, aweType: aweType, direction: dir, image: image, voice: voice, video: video, emoji: emoji}, true
 }
 
 // parseEmoji 从表情 content 抠出展示信息。url 优先取 url_list[0]，其次 uri。
@@ -782,6 +798,6 @@ func (c *Client) reference(obj map[string]any, self string) *Reference {
 		}
 	}
 	p, _ := c.parseChatJsonItem(body, ref.UID, self)
-	ref.Message = IncomingMessage{ForwardJSON: forwardBody(body), Text: p.text, Image: p.image, Video: p.video, Emoji: p.emoji, AweType: p.aweType}
+	ref.Message = IncomingMessage{ForwardJSON: forwardBody(body), Text: p.text, Image: p.image, Voice: p.voice, Video: p.video, Emoji: p.emoji, AweType: p.aweType}
 	return ref
 }

@@ -268,6 +268,9 @@ func (g *Gateway) EmitMessage(m engine.IncomingMessage) {
 
 func addContent(ev map[string]any, m engine.IncomingMessage) {
 	ev["text"] = m.Text
+	if m.Voice != nil {
+		ev["voice"] = m.Voice
+	}
 	ev["awe_type"] = m.AweType
 	if m.ForwardJSON != "" {
 		ev["forward_json"] = m.ForwardJSON
@@ -457,7 +460,7 @@ func (g *Gateway) handleHealth(w http.ResponseWriter, r *http.Request) {
 	bots := len(g.subs)
 	g.mu.Unlock()
 	writeJSON(w, 200, map[string]any{"code": 0, "data": map[string]any{
-		"protocol": protocolVersion, "features": []string{"send_forward_staged", "get_message", "get_friends", "get_user_info", "send_forward", "pb_base64", "reference_info"}, "bots": bots, "accounts": g.list()}})
+		"protocol": protocolVersion, "features": []string{"upload_video", "forward_media", "send_forward_staged", "get_message", "get_friends", "get_user_info", "send_forward", "pb_base64", "reference_info"}, "bots": bots, "accounts": g.list()}})
 }
 
 // handleVideo /video?tkey=&skey= 视频解密代理：tkey 换 CDN 地址 → 下载 CENC MP4 → skey 解密 → 出明文可播 MP4。
@@ -516,7 +519,7 @@ func (g *Gateway) handleAPI(w http.ResponseWriter, r *http.Request) {
 
 func knownAction(name string) bool {
 	switch name {
-	case "send_forward_staged", "get_message", "get_friends", "get_accounts", "send_text", "send_card", "send_action_card",
+	case "upload_video", "send_forward_staged", "get_message", "get_friends", "get_accounts", "send_text", "send_card", "send_action_card",
 		"send_emoji", "send_image", "send_reply", "send_video", "upload_image", "recall",
 		"get_video_url", "get_conversations", "get_user_info", "send_forward":
 		return true
@@ -557,6 +560,8 @@ func (g *Gateway) selfSecUID() string {
 
 func (g *Gateway) dispatch(name string, in map[string]any) any {
 	switch name {
+	case "upload_video":
+		return g.actionUploadVideo(in)
 	case "get_message":
 		conv, short, why := g.resolveConv(in)
 		id := engine.ParseUint(getStr(in, "server_msg_id"))

@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"bytes"
 	"fmt"
+	"gobot/internal/media"
 	"hash/crc32"
 	"strings"
 	"testing"
@@ -9,7 +11,7 @@ import (
 
 // 视频 content 字段顺序应与 HAR 一致：video{tkey,md5,skey},poster{oid,md5,skey},height,width,check_pics。
 func TestVideoContentShape(t *testing.T) {
-	var c imapiVideoContent
+	var c VideoAsset
 	c.Video.Tkey, c.Video.Md5, c.Video.Skey = "tk", "vm", "vs"
 	c.Poster.Oid, c.Poster.Md5, c.Poster.Skey = "po", "pm", "ps"
 	c.Height, c.Width = 1280, 720
@@ -51,5 +53,26 @@ func TestVideoChunkPlan(t *testing.T) {
 		if len(kv[1]) != 8 {
 			t.Fatalf("crc 应为 8 位十六进制: %s", p)
 		}
+	}
+}
+
+func TestSealImage(t *testing.T) {
+	src := []byte("image")
+	blob, key, err := sealImage(src)
+	if err != nil || len(key) != 64 || len(blob) != len(src)+28 {
+		t.Fatal("invalid image envelope")
+	}
+	decoded, err := media.DecryptImage(blob, key)
+	if err != nil || !bytes.Equal(decoded, src) {
+		t.Fatal("decrypt image")
+	}
+}
+func TestVoiceItem(t *testing.T) {
+	c := New("", "42", "")
+	item, ok := c.parseChatJsonItem(map[string]any{
+		"duration": float64(2012), "voice_wave": []any{float64(3), float64(4)},
+		"resource_url": map[string]any{"uri": "sample", "url_list": []any{"https://example.com/a"}}}, "123", "42")
+	if !ok || item.voice == nil || item.voice.Duration != 2012 || len(item.voice.Resource.URLs) != 1 || len(item.voice.Wave) != 2 || item.image != nil {
+		t.Fatal("missing voice metadata")
 	}
 }

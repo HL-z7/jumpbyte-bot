@@ -33,7 +33,13 @@ func stageTexts(items []ForwardItem) ([]string, error) {
 	lines := make([]string, len(items))
 	for i, item := range items {
 		text := strings.TrimSpace(item.Text)
-		if item.Image != nil || text == "" {
+		if item.Image != nil || item.Video != nil {
+			if !item.Valid() {
+				return nil, ErrStage
+			}
+			continue
+		}
+		if text == "" {
 			return nil, ErrStage
 		}
 		if name := strings.TrimSpace(item.Name); name != "" {
@@ -77,7 +83,16 @@ func (c *Client) SendStagedForward(target string, targetShort uint64, title stri
 		return zero, err
 	}
 	for i, line := range lines {
-		receipt, err := c.SendTextEx(origin, short, line)
+		var receipt SendResult
+		item := items[i]
+		switch {
+		case item.Image != nil:
+			receipt, err = c.SendImageResult(origin, short, *item.Image)
+		case item.Video != nil:
+			receipt, err = c.dispatchSend(origin, short, jsonNoEscape(item.Video), msgTypeVideo)
+		default:
+			receipt, err = c.SendTextEx(origin, short, line)
+		}
 		if err != nil || ParseUint(receipt.ServerMsgID) == 0 {
 			return zero, fmt.Errorf("%w（第 %d 条）", ErrStage, i+1)
 		}
@@ -85,7 +100,7 @@ func (c *Client) SendStagedForward(target string, targetShort uint64, title stri
 			if attempt > 0 {
 				time.Sleep(time.Duration(attempt) * 300 * time.Millisecond)
 			}
-			items[i].origin, err = c.selfOrigin(origin, short, ParseUint(receipt.ServerMsgID), line)
+			items[i].origin, err = c.selfOrigin(origin, short, ParseUint(receipt.ServerMsgID), line, item)
 			if err == nil {
 				break
 			}

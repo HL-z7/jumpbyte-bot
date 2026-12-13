@@ -12,11 +12,11 @@
 
 每项提供 `text` 或 `image`（已上传的 ImageAsset），可选 `nickname`。内嵌正文以登录账号为发送者，卡片内部使用本地生成的关联 ID，不可用于撤回单条记录。网关在提交前检查数量和大小，超过 200 条或 60 KiB 返回业务码 413。未知动作返回 404。超时不代表发送失败。
 
-实现参考 [合并转发记录格式](https://github.com/TeamBreakerr/douyin-chat-export/blob/main/docs/merged-forward-records.md) 和 [ShareMergeContent](https://github.com/cxxsheng/TiktokSource/blob/main/com/ss/android/ugc/aweme/im/sdk/chat/model/ShareMergeContent.java)。已从 Android 客户端确认合并转发消息类型为 136，真实投递和客户端兼容性仍待验证。
+实现参考 [合并转发记录格式](https://github.com/TeamBreakerr/douyin-chat-export/blob/main/docs/merged-forward-records.md) 和 [ShareMergeContent](https://github.com/cxxsheng/TiktokSource/blob/main/com/ss/android/ugc/aweme/im/sdk/chat/model/ShareMergeContent.java)。已从 Android 客户端确认合并转发消息类型为 136，手机可能将内嵌文本替换为占位符，建议使用下方的自聊中转。
 
 ### 自聊中转
 
-`POST /api/send_forward_staged` 使用 send_forward 的会话参数和文本 items，每次最多 20 条，每条含昵称最多 1500 字符。**会在当前登录账号自己的自聊中逐条发送并保留原文**。网关检查自聊会话和成员，逐条按真实 ID 回读校验，只把最终卡片提交给目标。422 表示中转失败、没有向目标提交，但自聊可能已有部分原文。超时或 500 不要自动重发。
+`POST /api/send_forward_staged` 使用 send_forward 的会话参数，每个 item 仅传 `text`、`image` 或 `video` 之一，可附 `nickname`，每次最多 20 条，每条含昵称最多 1500 字符。**会在当前登录账号自己的自聊中逐条发送并保留原文**。网关检查自聊会话和成员，逐条按真实 ID 回读校验，只把最终卡片提交给目标。422 表示中转失败、没有向目标提交，但自聊可能已有部分原文。超时或 500 不要自动重发。
 
 get_conversations 按私信和群聊分别同步，count 为每种类型的上限（默认 20，最高 500）。其中包含可能存在的自聊。私信关系无法证明双方互关。
 
@@ -173,6 +173,10 @@ IMG=$(curl -s -X POST $BASE/api/upload_image -H "Authorization: Bearer $TOKEN" \
 curl -s -X POST $BASE/api/send_image -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" -d "{\"conv_id\":\"0:1:1234:5678\",\"image\":$IMG}"
 ```
+
+### `upload_video`
+
+参数与 `send_video` 的媒体参数相同，无需会话参数。网关需要 PATH 中的 FFmpeg 做 MP4 CENC 封装。返回的 `data` 是完整视频对象，作为 `items[i].video` 传给 `send_forward_staged`。图片同理传 `upload_image` 的结果。仅上传不会发送消息。请勿记录或公开含媒体密钥的响应。可从 `/health` 中的 `features` 检查 `forward_media`。
 
 ### `send_video`
 
@@ -360,6 +364,8 @@ curl -s $BASE/health
 ```
 
 拿 `conv_id` 调 `send_text` 就是回复，调 `send_reply` 就是引用回复。
+
+**语音消息**带 `voice`，包含毫秒时长 `duration`、`voice_wave`、`md5` 和 `resource_url`。下载地址 `resource_url.url_list` 可能为空或过期。网关不提供原生语音发送，适配器使用波形视频保留声音。
 
 **视频消息**带 `video`（无 `image`）：
 

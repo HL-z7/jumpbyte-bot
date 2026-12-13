@@ -24,8 +24,8 @@ func (g *Gateway) actionSendForward(in map[string]any, staged bool) any {
 		return errMsg(400, "items 格式错误")
 	}
 	for _, item := range items {
-		if item.Image == nil && item.Text == "" || item.Image != nil && (item.Image.Oid == "" || item.Image.Skey == "" || item.Text != "") {
-			return errMsg(400, "每条记录需提供文本或已上传的图片")
+		if !item.Valid() || (!staged && item.Video != nil) {
+			return errMsg(400, "每条记录仅允许一种有效内容，视频需开启自聊中转")
 		}
 	}
 	var result engine.SendResult

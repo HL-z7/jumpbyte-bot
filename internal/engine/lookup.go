@@ -42,6 +42,7 @@ func (c *Client) parseLookup(raw []byte, conv string, id uint64) (IncomingMessag
 		if len(out) == 1 {
 			it := out[0]
 			msg.Text, msg.AweType, msg.ForwardJSON = it.text, it.aweType, it.forwardJSON
+			msg.Voice = it.voice
 			msg.Image, msg.Video, msg.Emoji = it.image, it.video, it.emoji
 		}
 		return msg, nil

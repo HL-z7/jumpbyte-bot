@@ -17,6 +17,7 @@ type ForwardItem struct {
 	origin *forwardOrigin
 	Name   string      `json:"nickname"`
 	Text   string      `json:"text"`
+	Video  *VideoAsset `json:"video,omitempty"`
 	Image  *ImageAsset `json:"image,omitempty"`
 }
 
@@ -39,16 +40,27 @@ type forwardOrigin struct {
 	content                             string
 }
 
-func (c *Client) selfOrigin(conv string, short, id uint64, expected string) (*forwardOrigin, error) {
+func (c *Client) selfOrigin(conv string, short, id uint64, expected string, item ForwardItem) (*forwardOrigin, error) {
 	if conv != "0:1:"+c.CkUid+":"+c.CkUid || short == 0 || id == 0 {
 		return nil, fmt.Errorf("自聊标识无效")
 	}
 	msg, err := c.LookupMessage(conv, short, id)
-	if err != nil || msg.SenderID != c.CkUid || msg.Text != expected || msg.AweType != 700 {
+	typ := msgTypeText
+	match := msg.Text == expected && msg.AweType == 700
+	switch {
+	case item.Image != nil:
+		typ = msgTypeImage
+		match = msg.Image != nil && msg.Image.Oid == item.Image.Oid
+	case item.Video != nil:
+		typ = msgTypeVideo
+		match = msg.Video != nil && msg.Video.Tkey == item.Video.Video.Tkey
+
+	}
+	if err != nil || msg.SenderID != c.CkUid || !match {
 		return nil, fmt.Errorf("自聊原文校验失败")
 	}
 	fields := decodeTop(msg.RawPB)
-	if firstVarint(fields, 5) != short || firstVarint(fields, 6) != msgTypeText || firstVarint(fields, 10) == 0 {
+	if firstVarint(fields, 5) != short || firstVarint(fields, 6) != uint64(typ) || firstVarint(fields, 10) == 0 {
 		return nil, fmt.Errorf("原消息元数据不完整")
 	}
 	return &forwardOrigin{id: id, created: firstVarint(fields, 10), index: firstVarint(fields, 17), version: firstVarint(fields, 11), status: firstVarint(fields, 12), content: firstStr(fields, 8)}, nil
@@ -75,7 +87,10 @@ func buildForward(self, sec, conv string, short uint64, kind int, title string, 
 		text := strings.TrimSpace(item.Text)
 		typ, awe := msgTypeText, 700
 		var content string
-		if item.Image != nil {
+		if item.Video != nil {
+			typ, awe, text = msgTypeVideo, 0, "[视频]"
+			content = jsonNoEscape(item.Video)
+		} else if item.Image != nil {
 			if item.Image.Oid == "" || item.Image.Skey == "" {
 				return "", fmt.Errorf("图片缺少资源标识")
 			}
@@ -116,4 +131,23 @@ func buildForward(self, sec, conv string, short uint64, kind int, title string, 
 		return "", ErrForwardSize
 	}
 	return body, nil
+}
+func (i ForwardItem) Valid() bool {
+	n := 0
+	if i.Text != "" {
+		n++
+	}
+	if i.Image != nil {
+		n++
+		if i.Image.Oid == "" || i.Image.Skey == "" {
+			return false
+		}
+	}
+	if i.Video != nil {
+		n++
+		if i.Video.Video.Tkey == "" || len(i.Video.Video.Skey) != 32 || i.Video.Poster.Oid == "" || i.Video.Poster.Skey == "" {
+			return false
+		}
+	}
+	return n == 1
 }

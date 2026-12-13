@@ -14,8 +14,9 @@ import (
 // 再选传一张审核图(check_pics, maya_review 空间)。content 逆自真机 HAR。
 const videoPartSize = 5 * 1024 * 1024 // 5MB / 分片
 
-type imapiVideoContent struct {
+type VideoAsset struct {
 	Video struct {
+		Vid  string `json:"vid,omitempty"`
 		Tkey string `json:"tkey"`
 		Md5  string `json:"md5"`
 		Skey string `json:"skey"`
@@ -30,51 +31,16 @@ type imapiVideoContent struct {
 	CheckPics []string `json:"check_pics"`
 }
 
-// SendVideoResult 发视频。cover 是封面图字节（必填，用作 poster + 审核图）。width/height 传 0 则用封面尺寸兜底。
-func (c *Client) SendVideoResult(convID string, shortID uint64, videoBytes, coverBytes []byte, width, height int) (SendResult, error) {
-	var res SendResult
-	if len(videoBytes) == 0 {
-		return res, fmt.Errorf("空视频")
-	}
-	if len(coverBytes) == 0 {
-		return res, fmt.Errorf("需要封面图 cover")
-	}
-	if strings.TrimSpace(c.CkUid) == "" {
-		return res, fmt.Errorf("未初始化：缺少 user_id")
-	}
-	creds, err := c.getUploadConfig()
+func (c *Client) SendVideoResult(convID string, shortID uint64, data, cover []byte, width, height int) (SendResult, error) {
+	asset, err := c.PrepareVideo(data, cover, width, height)
 	if err != nil {
-		return res, fmt.Errorf("拿上传凭证失败: %w", err)
+		return SendResult{}, err
 	}
-	poster, err := c.UploadImage(coverBytes)
-	if err != nil {
-		return res, fmt.Errorf("封面上传失败: %w", err)
-	}
-	tkey, vskey, vmd5, err := c.uploadVideo(creds, videoBytes)
-	if err != nil {
-		return res, fmt.Errorf("视频上传失败: %w", err)
-	}
-	checkPic := c.uploadCheckPic(creds, coverBytes) // best-effort
-
-	if width == 0 {
-		width = poster.CoverWidth
-	}
-	if height == 0 {
-		height = poster.CoverHeight
-	}
-	var content imapiVideoContent
-	content.Video.Tkey, content.Video.Md5, content.Video.Skey = tkey, vmd5, vskey
-	content.Poster.Oid, content.Poster.Md5, content.Poster.Skey = poster.Oid, poster.Md5, poster.Skey
-	content.Height, content.Width = height, width
-	content.CheckPics = []string{}
-	if checkPic != "" {
-		content.CheckPics = []string{checkPic}
-	}
-	return c.dispatchSend(convID, shortID, jsonNoEscape(content), msgTypeVideo)
+	return c.dispatchSend(convID, shortID, jsonNoEscape(asset), msgTypeVideo)
 }
 
-// uploadVideo TOS 分片上传视频，返回 tkey/skey/md5。
-func (c *Client) uploadVideo(cr stsCreds, data []byte) (tkey, skey, md5s string, err error) {
+// uploadVideo TOS 分片上传视频，返回 URI、Vid 和 MD5。
+func (c *Client) uploadVideo(cr stsCreds, data []byte) (tkey, vid, md5s string, err error) {
 	size := len(data)
 	storeURI, auth, host, sessionKey, err := c.applyUpload(cr, cr.SpaceName, "video", size)
 	if err != nil {
@@ -101,7 +67,7 @@ func (c *Client) uploadVideo(cr stsCreds, data []byte) (tkey, skey, md5s string,
 	if err = c.chunkFinish(host, storeURI, auth, uploadID, strings.Join(parts, ",")); err != nil {
 		return "", "", "", err
 	}
-	return c.commitUpload(cr, sessionKey) // Encryption.Uri/SecretKey/SourceMd5
+	return c.commitUpload(cr, sessionKey)
 }
 
 // chunkInit phase=init，返回 uploadid。
