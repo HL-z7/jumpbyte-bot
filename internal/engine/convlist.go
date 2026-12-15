@@ -18,6 +18,7 @@ type ConvMember struct {
 
 // Conversation 一条会话（群或单聊）。
 type Conversation struct {
+	Flame       *FlameInfo   `json:"flame,omitempty"`
 	ConvID      string       `json:"conv_id"`
 	IsGroup     bool         `json:"is_group"`
 	ConvType    int          `json:"conv_type"`
@@ -141,6 +142,9 @@ func parseConversation(cv []ProtoField) Conversation {
 	// 核心信息 f50：avatar=f7, owner=f12
 	if core := firstMsg(cv, 50); core != nil {
 		conv.Avatar = firstStr(core, 7)
+		if conv.ConvType == convTypeSingle {
+			conv.Flame = readFlame(core)
+		}
 		if o := firstVarint(core, 12); o != 0 {
 			conv.OwnerUID = strconv.FormatUint(o, 10)
 		}
